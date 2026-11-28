@@ -8,6 +8,7 @@ import {
 } from '../features/matchbox.js';
 
 const NAME = /^[A-Za-z0-9_-]{1,32}$/;
+const MAP = /^[A-Za-z0-9_-]{1,32}$/;
 // Game control commands, forwarded to the Minecraft server's console as "matchbox <verb> <name>".
 const SERVER_VERBS = new Set(['create', 'start', 'forcestart', 'stop', 'skip']);
 const stripColors = (s) => s.replace(/§./g, '');
@@ -16,7 +17,8 @@ const USAGE = [
   '`mc link <code>` link your Minecraft player (get the code with `/matchbox link` in game)',
   '`mc unlink` · `mc status`',
   '**Admins:** `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
-  '`mc create|start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
+  '`mc create <name> [map]` · `mc start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
+  '`mc map` list maps · `mc map <lobby> <map>` change a lobby\'s map',
   '`mc timer` show timers · `mc timer <play|meeting|first-meeting|swap|blind> <time>` e.g. `mc timer play 5m`',
   '`mc links` · `mc unmute` (unmute everyone the bot muted)',
 ].join('\n');
@@ -68,6 +70,19 @@ async function run(ctx) {
     const rows = await listLinks();
     return reply(ctx.msg, 'frost', rows.length ? rows.map((r) => `**${r.mc_name}** → <@${r.discord_id}>`).join('\n').slice(0, 4000) : 'Nobody is linked yet.', 'Matchbox links');
   }
+  if (sub === 'map' || sub === 'maps') {
+    const [, lobby, map] = ctx.args;
+    if (!lobby) return serverReply(ctx, 'matchbox map');
+    if (!map || !NAME.test(lobby) || !MAP.test(map)) {
+      return reply(ctx.msg, 'warn', `Usage: \`${ctx.prefix} mc map <lobby> <map>\` (\`${ctx.prefix} mc map\` lists maps).`);
+    }
+    return serverReply(ctx, `matchbox map ${lobby} ${map.toLowerCase()}`);
+  }
+  if (sub === 'create' && ctx.args[2]) {
+    const map = ctx.args[2];
+    if (!arg || !NAME.test(arg) || !MAP.test(map)) return reply(ctx.msg, 'warn', `Usage: \`${ctx.prefix} mc create <name> [map]\`.`);
+    return serverReply(ctx, `matchbox create ${arg} ${map.toLowerCase()}`);
+  }
   if (sub === 'timer' || sub === 'timers') {
     const [, name, time] = ctx.args;
     let command = 'matchbox timer';
@@ -100,7 +115,7 @@ export default [
     aliases: ['matchbox'],
     perm: null, // linking is for everyone; admin subcommands check inside
     desc: 'Matchbox (Minecraft): link your player, gamemaster voice channel, game control',
-    usage: 'mc <link|unlink|status|here|leave|create|start|stop|skip|timer|links|unmute> [args]',
+    usage: 'mc <link|unlink|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
     run,
   },
 ];
