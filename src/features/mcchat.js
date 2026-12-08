@@ -26,7 +26,8 @@ export const chatChannelId = () => getSetting(MAIN_GUILD_ID, 'mc_chat_channel');
 // The player's real skin when the plugin sent its texture id (right even in offline mode), else by name.
 const face = (name, skin) => `https://mc-heads.net/avatar/${encodeURIComponent(skin || name || 'MHF_Steve')}/128`;
 // Discord refuses webhook names containing "discord" or "clyde".
-const hookUser = (name) => (name || 'Minecraft').replace(/discord/gi, 'Dc').replace(/clyde/gi, 'Clyd3').slice(0, 80);
+// "[MC]" marks it as said in game.
+const hookUser = (name) => `${(name || 'Minecraft').replace(/discord/gi, 'Dc').replace(/clyde/gi, 'Clyd3').slice(0, 70)} [MC]`;
 
 async function webhook() {
   const id = chatChannelId();
