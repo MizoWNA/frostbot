@@ -14,6 +14,7 @@ import { acquireLock, releaseLock } from './lock.js';
 import { resumeHistoryIfNeeded, haltHistoryForShutdown } from './features/history.js';
 import { onStickyChannelMessage } from './features/sticky.js';
 import { initMatchbox, onVoiceState } from './features/matchbox.js';
+import { initMcChat, onMcChatMessage } from './features/mcchat.js';
 
 if (!TOKEN) throw new Error('DISCORD_TOKEN is not set (see .env.example)');
 if (!MAIN_GUILD_ID) throw new Error('MAIN_GUILD_ID is not set (see .env.example)');
@@ -68,6 +69,7 @@ client.once(Events.ClientReady, async () => {
   }
   await refreshBoard(main).catch(() => {});
   await initMatchbox(client).catch((e) => console.error('[matchbox] init failed:', e.message));
+  await initMcChat(client).catch((e) => console.error('[mcchat] init failed:', e.message));
 
   // Forget old main↔mirror message links (they only exist so edits/deletes can sync).
   const prune = () =>
@@ -84,6 +86,7 @@ client.on(Events.MessageCreate, (msg) => {
   handleCommand(msg).catch((e) => console.error('[command]', e));
   mirror.onMessage(msg);
   onStickyChannelMessage(msg);
+  onMcChatMessage(msg).catch((e) => console.error('[mcchat]', e.message));
 });
 client.on(Events.MessageUpdate, (o, n) => mirror.onEdit(o, n));
 client.on(Events.MessageDelete, (m) => mirror.onDelete(m));

@@ -12,7 +12,7 @@
 //
 // The Minecraft plugin writes each game's state to frostbot.mc_games (phase + alive/dead
 // Minecraft UUIDs) and NOTIFYs; it's state, not events, so after a restart the bot simply
-// re-reads it and fixes everyone. Linking: `/matchbox link` in game → `frst mc link CODE`.
+// re-reads it and fixes everyone. Linking: `/link` (Frostonia plugin) or `/matchbox link` in game → `frst mc link CODE`.
 
 import { ChannelType } from 'discord.js';
 import { sql } from '../db.js';

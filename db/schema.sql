@@ -172,6 +172,57 @@ drop trigger if exists mc_commands_notify on frostbot.mc_commands;
 create trigger mc_commands_notify after insert or update on frostbot.mc_commands
   for each row execute function frostbot.mc_commands_notify();
 
+-- ===================== Frostonia chat bridge (replaces DiscordSRV) =====================
+-- The Frostonia plugin (same server, same restricted login) and the bot relay #dcmc <-> game chat.
+
+-- game -> Discord: chat, join/leave/first join, deaths, advancements, server start/stop.
+-- The bot posts them through a webhook (player name + face) and marks them posted.
+create table if not exists frostbot.mc_events (
+  id         bigserial primary key,
+  kind       text not null,          -- chat|join|first_join|leave|death|advancement|start|stop
+  mc_uuid    text,
+  mc_name    text,
+  skin       text,                   -- skin texture id (face picture), null = by name
+  text       text not null default '',
+  created_at timestamptz not null default now(),
+  posted_at  timestamptz
+);
+create index if not exists mc_events_pending_idx on frostbot.mc_events (id) where posted_at is null;
+
+-- Discord -> game: messages from #dcmc, shown in game chat by the plugin
+create table if not exists frostbot.mc_inbox (
+  id           bigserial primary key,
+  author       text not null,        -- display name
+  role_name    text,                 -- top coloured role, if any
+  role_color   text,                 -- '#rrggbb'
+  reply_to     text,                 -- name of the person replied to
+  text         text not null,
+  created_at   timestamptz not null default now(),
+  delivered_at timestamptz
+);
+create index if not exists mc_inbox_pending_idx on frostbot.mc_inbox (id) where delivered_at is null;
+
+-- who is online, refreshed by the plugin every 15 s (a stale row = server down)
+create table if not exists frostbot.mc_server (
+  id         int primary key default 1 check (id = 1),
+  online     text[] not null default '{}',
+  max_players int,
+  started_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+create or replace function frostbot.mc_bridge_notify() returns trigger language plpgsql as $$
+begin
+  perform pg_notify(tg_argv[0], new.id::text);
+  return new;
+end $$;
+drop trigger if exists mc_events_notify on frostbot.mc_events;
+create trigger mc_events_notify after insert on frostbot.mc_events
+  for each row execute function frostbot.mc_bridge_notify('mc_events');
+drop trigger if exists mc_inbox_notify on frostbot.mc_inbox;
+create trigger mc_inbox_notify after insert on frostbot.mc_inbox
+  for each row execute function frostbot.mc_bridge_notify('mc_inbox');
+
 -- the plugin's restricted login (created with a password by scripts/mc-role.js)
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'matchbox_plugin') then
@@ -180,5 +231,10 @@ do $$ begin
     grant select, insert, delete on frostbot.mc_link_codes to matchbox_plugin;
     grant select, insert, update, delete on frostbot.mc_games to matchbox_plugin;
     grant select, update on frostbot.mc_commands to matchbox_plugin;
+    grant update (mc_name) on frostbot.mc_links to matchbox_plugin;   -- keep names current on join
+    grant insert on frostbot.mc_events to matchbox_plugin;
+    grant usage on sequence frostbot.mc_events_id_seq to matchbox_plugin;
+    grant select, update on frostbot.mc_inbox to matchbox_plugin;
+    grant select, insert, update on frostbot.mc_server to matchbox_plugin;
   end if;
 end $$;

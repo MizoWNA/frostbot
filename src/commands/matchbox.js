@@ -1,6 +1,8 @@
 // `frst mc ...`: Matchbox (Minecraft) linking, gamemaster channel and game control.
 import { ChannelType } from 'discord.js';
-import { reply } from '../util.js';
+import { reply, resolveChannel } from '../util.js';
+import { setSetting } from '../settings.js';
+import { chatChannelId, mcServerState } from '../features/mcchat.js';
 import { isAdmin } from '../perms.js';
 import {
   claimChannel, releaseChannel, gameChannelId, currentGame, releaseAll,
@@ -14,13 +16,14 @@ const SERVER_VERBS = new Set(['create', 'start', 'forcestart', 'stop', 'skip']);
 const stripColors = (s) => s.replace(/§./g, '');
 
 const USAGE = [
-  '`mc link <code>` link your Minecraft player (get the code with `/matchbox link` in game)',
+  '`mc link <code>` link your Minecraft player (get the code with `/link` in game)',
   '`mc unlink` · `mc status`',
   '**Admins:** `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
   '`mc create <name> [map]` · `mc start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
   '`mc map` list maps · `mc map <lobby> <map>` change a lobby\'s map',
   '`mc timer` show timers · `mc timer <play|meeting|first-meeting|swap|blind> <time>` e.g. `mc timer play 5m`',
   '`mc links` · `mc unmute` (unmute everyone the bot muted)',
+  '`mc chat #channel` the Minecraft chat bridge channel · `mc chat off`',
 ].join('\n');
 
 async function run(ctx) {
@@ -42,10 +45,12 @@ async function run(ctx) {
   if (sub === 'status') {
     const ch = gameChannelId();
     const g = currentGame();
+    const s = await mcServerState().catch(() => null);
     return reply(ctx.msg, 'frost', [
       `**Matchbox channel:** ${ch ? `<#${ch}>` : 'none (an admin runs `mc here` from a voice channel)'}`,
       `**Game:** ${g ? `\`${g.session}\`, ${g.phase === 'play' ? 'round in progress (muted)' : 'meeting'}` : 'none running'}`,
-    ].join('\n'), 'Matchbox');
+      `**Chat bridge:** ${chatChannelId() ? `<#${chatChannelId()}>` : 'off'} · server ${s ? `online (${s.online.length} playing)` : 'offline'}`,
+    ].join('\n'), 'Minecraft');
   }
 
   if (!admin) return sub === 'help' ? reply(ctx.msg, 'frost', USAGE, 'Matchbox') : needAdmin();
@@ -66,9 +71,19 @@ async function run(ctx) {
     await releaseAll();
     return reply(ctx.msg, 'ok', "Unmuted everyone I'd muted and forgot any running game state.");
   }
+  if (sub === 'chat') {
+    if (arg?.toLowerCase() === 'off') {
+      await setSetting(ctx.guild.id, 'mc_chat_channel', null);
+      return reply(ctx.msg, 'ok', 'Minecraft chat bridge is off.');
+    }
+    const ch = resolveChannel(ctx.guild, arg) ?? ctx.msg.channel;
+    if (!ch.isTextBased() || ch.isThread()) return reply(ctx.msg, 'warn', 'Pick a text channel.');
+    await setSetting(ctx.guild.id, 'mc_chat_channel', ch.id);
+    return reply(ctx.msg, 'ok', `${ch} is now the Minecraft chat channel: game chat shows up there and messages there go to the game.`);
+  }
   if (sub === 'links') {
     const rows = await listLinks();
-    return reply(ctx.msg, 'frost', rows.length ? rows.map((r) => `**${r.mc_name}** → <@${r.discord_id}>`).join('\n').slice(0, 4000) : 'Nobody is linked yet.', 'Matchbox links');
+    return reply(ctx.msg, 'frost', rows.length ? rows.map((r) => `**${r.mc_name}** → <@${r.discord_id}>`).join('\n').slice(0, 4000) : 'Nobody is linked yet.', 'Minecraft links');
   }
   if (sub === 'map' || sub === 'maps') {
     const [, lobby, map] = ctx.args;
