@@ -105,7 +105,7 @@ create table if not exists frostbot.instance_lock (
 );
 
 -- ===================== Matchbox (Minecraft) bridge =====================
--- The Minecraft plugin (M4TCHBOX, on another machine behind a tunnel) and the bot talk
+-- The Minecraft plugins (minecraft/ in this repo, running on the game server) and the bot talk
 -- through these tables; neither needs an inbound port. The plugin logs in as the
 -- restricted role `matchbox_plugin` (scripts/mc-role.js), which can only touch mc_*.
 

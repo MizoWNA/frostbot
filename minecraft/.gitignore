@@ -1,0 +1,15 @@
+# Local-only: test server, maps, upload builds, recordings, upstream clone, scratch (GBs).
+.claude-scratch/
+server/*
+!server/*.sh
+map/
+upload/
+reference/
+upstream/
+# Build output
+build/
+bin/
+.gradle/
+node_modules/
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

@@ -1,0 +1,91 @@
+# /trust: one-way friendly fire protection.
+# If you trust someone, YOU (and your pets) can't hurt them or their pets.
+# They can still hurt you until they trust you back, so betrayals are possible.
+# Trusts are saved by UUID (survive restarts).
+
+command /trust <text>:
+    usage: &cUsage: /trust <player> or /trust list
+    trigger:
+        set {_pUUID} to "%uuid of player%"
+        if arg-1 is "list":
+            if size of {trusted::%{_pUUID}%::*} is 0:
+                send "&7You haven't trusted anyone yet."
+                stop
+            loop {trusted::%{_pUUID}%::*}:
+                set {_p} to loop-value parsed as offlineplayer
+                if {trusted::%loop-value%::*} contains {_pUUID}:
+                    add "&a%{_p}%" to {_list::*}
+                else:
+                    add "&e%{_p}% &7(can still hit you)" to {_list::*}
+            send "&6Trusted Players: %{_list::*}%"
+            send "&7You can't hit anyone on this list. Green = they trust you back. Yellow = they can still hit you."
+            stop
+
+        set {_target} to arg-1 parsed as offlineplayer
+        if {_target} has not played before:
+            if {_target} is not online:
+                send "&cPlayer &f%arg-1% &chas never joined this server."
+                stop
+        if {_target} is player:
+            send "&cYou cannot trust yourself."
+            stop
+
+        set {_tUUID} to "%uuid of {_target}%"
+        if {trusted::%{_pUUID}%::*} contains {_tUUID}:
+            send "&eYou already trust &f%{_target}%&e."
+            stop
+
+        add {_tUUID} to {trusted::%{_pUUID}%::*}
+        if {trusted::%{_tUUID}%::*} contains {_pUUID}:
+            send "&aYou and &f%{_target}% &anow trust each other. Neither of you can hit the other."
+            if {_target} is online:
+                send "&a%player% &7trusted you back. Neither of you can hit the other now." to {_target}
+        else:
+            send "&aYou trust &f%{_target}%&a. You can't hit them, but they can still hit you until they trust you back."
+            if {_target} is online:
+                send "&a%player% &7trusted you: they can't hit you. Type &f/trust %player% &7to trust them back." to {_target}
+
+command /untrust <offlineplayer>:
+    usage: &cUsage: /untrust <player>
+    trigger:
+        set {_pUUID} to "%uuid of player%"
+        set {_tUUID} to "%uuid of arg-1%"
+        if {trusted::%{_pUUID}%::*} does not contain {_tUUID}:
+            send "&cYou do not trust &f%arg-1%&c."
+            stop
+        remove {_tUUID} from {trusted::%{_pUUID}%::*}
+        send "&cYou untrusted &f%arg-1%&c. You can hit them again."
+        if arg-1 is online:
+            send "&c%player% untrusted you. They can hit you again." to arg-1
+
+command /trustlist:
+    trigger:
+        make player execute command "/trust list"
+
+on damage:
+    if attacker is a player:
+        set {_aUUID} to "%uuid of attacker%"
+    else if owner of attacker is set:
+        set {_aUUID} to "%uuid of owner of attacker%"
+
+    if victim is a player:
+        set {_vUUID} to "%uuid of victim%"
+    else if owner of victim is set:
+        set {_vUUID} to "%uuid of owner of victim%"
+
+    {_aUUID} is set
+    {_vUUID} is set
+    {_aUUID} is not {_vUUID}
+
+    # one-way: only the attacker's own trust matters
+    {trusted::%{_aUUID}%::*} contains {_vUUID}
+    cancel event
+
+on target:
+    owner of entity is set
+    target is a player
+    set {_oUUID} to "%uuid of owner of entity%"
+    set {_tUUID} to "%uuid of target%"
+    # your pets won't go after someone you trust
+    {trusted::%{_oUUID}%::*} contains {_tUUID}
+    cancel event

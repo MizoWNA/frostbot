@@ -1,0 +1,28 @@
+plugins {
+    id 'java'
+}
+
+group = 'net.frostonia'
+version = '1.0.0'
+
+// Same target as Matchbox: Java 25 bytecode (the host runs Java 25+ for Paper 26.x).
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release.set(25)
+}
+
+repositories {
+    mavenCentral()
+    maven { url 'https://repo.papermc.io/repository/maven-public/' }
+}
+
+dependencies {
+    compileOnly("io.papermc.paper:paper-api:26.3.build.263-stable")
+    compileOnly("org.postgresql:postgresql:42.7.4") // loaded by Paper from plugin.yml `libraries`
+    // Optional: skip players who are in a Matchbox game (soft dependency, checked at runtime).
+    compileOnly(files('../plugin/build/libs/Matchbox-0.9.9.jar'))
+}
+
+processResources {
+    filesMatching('plugin.yml') { expand(version: project.version) }
+}

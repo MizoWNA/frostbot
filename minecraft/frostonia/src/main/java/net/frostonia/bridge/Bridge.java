@@ -1,0 +1,235 @@
+package net.frostonia.bridge;
+
+import org.bukkit.plugin.Plugin;
+import org.postgresql.PGConnection;
+
+import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.function.Consumer;
+
+/**
+ * FrostBot's Postgres, as seen from the server. One background thread does every database call
+ * in order; nothing here touches the Bukkit API (callers hop to the main thread themselves).
+ * <ul>
+ *   <li>game → Discord: rows in {@code frostbot.mc_events}; the bot posts them in #dcmc.</li>
+ *   <li>Discord → game: the bot inserts into {@code frostbot.mc_inbox} and NOTIFYs; this LISTENs,
+ *       claims the rows and hands them to {@code onInbox}.</li>
+ *   <li>{@code frostbot.mc_server}: who's online, refreshed every 15 s (stale = server down).</li>
+ * </ul>
+ * Lost connections retry with backoff and keep queued writes, so a database hiccup only delays
+ * messages. Login: the same restricted {@code matchbox_plugin} role as Matchbox
+ * ({@code bridge.properties}, written by FrostBot's {@code scripts/mc-role.js}).
+ */
+final class Bridge {
+    /** A unit of database work for the bridge thread. */
+    interface Task {
+        void run(Connection c) throws SQLException;
+    }
+
+    record Inbox(String author, String roleName, String roleColor, String replyTo, String text) {}
+
+    /** Discord messages that waited longer than this (server was down) are dropped, not shown late. */
+    private static final int INBOX_MAX_AGE_SECONDS = 60;
+
+    private final Plugin plugin;
+    private final Properties config;
+    private final Consumer<List<Inbox>> onInbox;
+    private final BlockingQueue<Task> writes = new LinkedBlockingQueue<>();
+    private volatile boolean running;
+    private Thread worker;
+
+    private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox) {
+        this.plugin = plugin;
+        this.config = config;
+        this.onInbox = onInbox;
+    }
+
+    /**
+     * Reads {@code plugins/Frostonia/bridge.properties}, or Matchbox's copy when there is none,
+     * so a server that already has Matchbox set up needs nothing new. Null = bridge off.
+     */
+    static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox) {
+        File own = new File(plugin.getDataFolder(), "bridge.properties");
+        File matchbox = new File(plugin.getDataFolder().getParentFile(), "Matchbox/bridge.properties");
+        File file = own.isFile() ? own : matchbox;
+        if (!file.isFile()) {
+            plugin.getLogger().warning("No bridge.properties (in plugins/Frostonia or plugins/Matchbox); the Discord bridge is off.");
+            return null;
+        }
+        Properties props = new Properties();
+        try (FileReader reader = new FileReader(file)) {
+            props.load(reader);
+        } catch (IOException e) {
+            plugin.getLogger().warning("Couldn't read " + file + ": " + e.getMessage());
+            return null;
+        }
+        for (String key : List.of("jdbc-url", "user", "password")) {
+            if (props.getProperty(key, "").isBlank()) {
+                plugin.getLogger().warning(file + " is missing '" + key + "'; the Discord bridge is off.");
+                return null;
+            }
+        }
+        plugin.getLogger().info("Using database login from " + file.getPath());
+        return new Bridge(plugin, props, onInbox);
+    }
+
+    String property(String key, String fallback) {
+        return config.getProperty(key, fallback);
+    }
+
+    void start() {
+        running = true;
+        worker = new Thread(this::loop, "Frostonia-Bridge");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /** Stops after flushing what's queued (waits up to 5 s, e.g. for the "server stopped" event). */
+    void stop() {
+        running = false;
+        if (worker == null) return;
+        try {
+            worker.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    void submit(Task task) {
+        writes.add(task);
+    }
+
+    /** Queues a game → Discord event. {@code skin} = texture id for the face picture, or null. */
+    void event(String kind, String uuid, String name, String skin, String text) {
+        submit(c -> {
+            try (PreparedStatement ps = c.prepareStatement(
+                "insert into frostbot.mc_events (kind, mc_uuid, mc_name, skin, text) values (?, ?, ?, ?, ?)")) {
+                ps.setString(1, kind);
+                ps.setString(2, uuid);
+                ps.setString(3, name);
+                ps.setString(4, skin);
+                ps.setString(5, text == null ? "" : text);
+                ps.executeUpdate();
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- worker
+
+    private void loop() {
+        Connection connection = null;
+        long backoffMs = 1000;
+        boolean warned = false;
+        int idleTicks = 0;
+        while (running || (!writes.isEmpty() && connection != null)) {
+            try {
+                if (connection == null) {
+                    connection = connect();
+                    plugin.getLogger().info(warned ? "Reconnected to the FrostBot database." : "Connected to FrostBot; the Discord chat bridge is on.");
+                    warned = false;
+                    backoffMs = 1000;
+                    readInbox(connection);
+                }
+                drainWrites(connection);
+                if (!running) break;
+                var notes = connection.unwrap(PGConnection.class).getNotifications(250);
+                if ((notes != null && notes.length > 0) || ++idleTicks >= 40) { // safety poll every ~10 s
+                    idleTicks = 0;
+                    readInbox(connection);
+                }
+            } catch (SQLException e) {
+                closeQuietly(connection);
+                connection = null;
+                if (!running) break;
+                if (!warned) {
+                    plugin.getLogger().warning("FrostBot database unavailable (" + e.getMessage() + "); retrying.");
+                    warned = true;
+                }
+                sleep(backoffMs);
+                backoffMs = Math.min(backoffMs * 2, 30_000);
+            }
+        }
+        closeQuietly(connection);
+    }
+
+    private Connection connect() throws SQLException {
+        Properties props = new Properties();
+        props.setProperty("user", config.getProperty("user"));
+        props.setProperty("password", config.getProperty("password"));
+        props.setProperty("ApplicationName", "frostonia-plugin");
+        props.setProperty("tcpKeepAlive", "true");
+        // The driver directly: DriverManager can't see drivers from a plugin's library classloader.
+        Connection c = new org.postgresql.Driver().connect(config.getProperty("jdbc-url"), props);
+        if (c == null) throw new SQLException("jdbc-url is not a PostgreSQL URL", "08001");
+        c.setAutoCommit(true);
+        try (Statement st = c.createStatement()) {
+            st.execute("LISTEN mc_inbox");
+        }
+        return c;
+    }
+
+    /** Runs queued writes in order. A lost connection keeps the task queued for the retry. */
+    private void drainWrites(Connection c) throws SQLException {
+        Task task;
+        while ((task = writes.peek()) != null) {
+            try {
+                task.run(c);
+            } catch (SQLException e) {
+                if (isConnectionProblem(e)) throw e;
+                plugin.getLogger().warning("Bridge write failed: " + e.getMessage());
+            }
+            writes.poll();
+        }
+    }
+
+    private void readInbox(Connection c) throws SQLException {
+        List<Inbox> fresh = new ArrayList<>();
+        try (Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery(
+                 "update frostbot.mc_inbox set delivered_at = now() where delivered_at is null "
+                     + "returning id, author, role_name, role_color, reply_to, text, "
+                     + "extract(epoch from now() - created_at) as age")) {
+            List<Object[]> rows = new ArrayList<>();
+            while (rs.next()) {
+                if (rs.getDouble("age") > INBOX_MAX_AGE_SECONDS) continue;
+                rows.add(new Object[] {rs.getLong("id"), new Inbox(rs.getString("author"), rs.getString("role_name"),
+                    rs.getString("role_color"), rs.getString("reply_to"), rs.getString("text"))});
+            }
+            rows.sort((a, b) -> Long.compare((Long) a[0], (Long) b[0]));
+            for (Object[] r : rows) fresh.add((Inbox) r[1]);
+        }
+        if (!fresh.isEmpty()) onInbox.accept(fresh);
+    }
+
+    private static boolean isConnectionProblem(SQLException e) {
+        String state = e.getSQLState();
+        return state == null || state.startsWith("08") || state.startsWith("57P");
+    }
+
+    private static void closeQuietly(Connection c) {
+        if (c == null) return;
+        try {
+            c.close();
+        } catch (SQLException ignored) {
+        }
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}

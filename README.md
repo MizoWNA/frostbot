@@ -84,6 +84,16 @@ Saves `~/frostbot-dumps/YYYY-MM-DD-dump.{json,txt}`. Change `OnCalendar=weekly` 
 
 `deploy/frostbot.service` is a systemd unit in case you ever move the bot to a VPS.
 
+## Minecraft (`minecraft/`)
+The Frostonia Minecraft side lives here too. It talks to the bot only through the same Supabase database (`frostbot.mc_*` tables), so the bot host ignores this folder.
+
+- `minecraft/frostonia/`: the Frostonia plugin (#dcmc chat bridge, `/link`, `/discord`) and `skript/trust.sk`.
+- `minecraft/plugin/`: Matchbox, the social deduction game (fork of OhACD's MatchboxPlugin, see its `NOTICE.md`). `minecraft/SPEC.md` has the game rules.
+- `minecraft/tools/`: test bots and the upload packager. `minecraft/server/*.sh` deploy to the local test server.
+- Local only (git-ignored): the test server, maps, upload builds and recordings.
+
+Build with `gradle build` in `minecraft/plugin`, then in `minecraft/frostonia`.
+
 ## Commands
 `frst help` lists only what you can use; `frst help <command>` shows usage.
 

@@ -1,0 +1,17 @@
+name: Frostonia
+version: '${version}'
+main: net.frostonia.bridge.Frostonia
+api-version: '1.21.11'
+authors: [ Moataz ]
+description: Frostonia's Minecraft <-> Discord chat bridge (talks to FrostBot through its database)
+softdepend: [ Matchbox ]
+libraries:
+  - org.postgresql:postgresql:42.7.4
+
+commands:
+  link:
+    description: Link your Minecraft account to Discord
+    usage: /link
+  discord:
+    description: Get the Frostonia Discord invite
+    usage: /discord

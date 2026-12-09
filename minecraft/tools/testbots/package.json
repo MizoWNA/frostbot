@@ -1,0 +1,13 @@
+{
+  "name": "m4tchbox-testbots",
+  "private": true,
+  "description": "Mineflayer bots for play-testing the Matchbox plugin on the local server (offline mode, joins as 26.1 through ViaBackwards).",
+  "main": "bots.js",
+  "scripts": {
+    "start": "node bots.js"
+  },
+  "dependencies": {
+    "mineflayer": "4.39.0",
+    "mineflayer-pathfinder": "2.4.5"
+  }
+}

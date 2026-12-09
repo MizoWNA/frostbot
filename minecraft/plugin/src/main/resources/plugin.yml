@@ -1,0 +1,16 @@
+name: Matchbox
+version: '${version}'
+main: com.ohacd.matchbox.Matchbox
+api: '1.21.11'
+api-version: '1.21.11'
+authors: [ OhACD, Moataz ]
+description: A Minecraft Social Minigame
+softdepend: [ ProtocolLib, AuthMe ]
+libraries:
+  - org.postgresql:postgresql:42.7.4
+
+commands:
+  matchbox:
+    description: Main command for Matchbox game
+    usage: /<command> [subcommand] [args]
+    aliases: [mb, mbox]
