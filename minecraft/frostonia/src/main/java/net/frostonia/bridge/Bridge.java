@@ -12,8 +12,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
@@ -26,6 +28,8 @@ import java.util.function.Consumer;
  *   <li>Discord → game: the bot inserts into {@code frostbot.mc_inbox} and NOTIFYs; this LISTENs,
  *       claims the rows and hands them to {@code onInbox}.</li>
  *   <li>{@code frostbot.mc_server}: who's online, refreshed every 15 s (stale = server down).</li>
+ *   <li>{@code frostbot.mc_links}: the linked UUIDs, re-read whenever a link changes (NOTIFY
+ *       {@code mc_links}) and handed to {@code onLinks}, so a new link frees the player at once.</li>
  * </ul>
  * Lost connections retry with backoff and keep queued writes, so a database hiccup only delays
  * messages. Login: the same restricted {@code matchbox_plugin} role as Matchbox
@@ -45,21 +49,24 @@ final class Bridge {
     private final Plugin plugin;
     private final Properties config;
     private final Consumer<List<Inbox>> onInbox;
+    private final Consumer<Set<String>> onLinks;
     private final BlockingQueue<Task> writes = new LinkedBlockingQueue<>();
     private volatile boolean running;
     private Thread worker;
 
-    private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox) {
+    private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks) {
         this.plugin = plugin;
         this.config = config;
-        this.onInbox = onInbox;
+        // chat-bridge=false: links only, never claim Discord messages meant for the real server.
+        this.onInbox = chatBridge(config) ? onInbox : null;
+        this.onLinks = onLinks;
     }
 
     /**
      * Reads {@code plugins/Frostonia/bridge.properties}, or Matchbox's copy when there is none,
      * so a server that already has Matchbox set up needs nothing new. Null = bridge off.
      */
-    static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox) {
+    static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks) {
         File own = new File(plugin.getDataFolder(), "bridge.properties");
         File matchbox = new File(plugin.getDataFolder().getParentFile(), "Matchbox/bridge.properties");
         File file = own.isFile() ? own : matchbox;
@@ -81,7 +88,15 @@ final class Bridge {
             }
         }
         plugin.getLogger().info("Using database login from " + file.getPath());
-        return new Bridge(plugin, props, onInbox);
+        return new Bridge(plugin, props, onInbox, onLinks);
+    }
+
+    static boolean chatBridge(Properties config) {
+        return !"false".equalsIgnoreCase(config.getProperty("chat-bridge", "true").trim());
+    }
+
+    boolean chatBridge() {
+        return onInbox != null;
     }
 
     String property(String key, String fallback) {
@@ -132,21 +147,35 @@ final class Bridge {
         long backoffMs = 1000;
         boolean warned = false;
         int idleTicks = 0;
+        int linkTicks = 0;
         while (running || (!writes.isEmpty() && connection != null)) {
             try {
                 if (connection == null) {
                     connection = connect();
-                    plugin.getLogger().info(warned ? "Reconnected to the FrostBot database." : "Connected to FrostBot; the Discord chat bridge is on.");
+                    plugin.getLogger().info(warned ? "Reconnected to the FrostBot database." : onInbox != null ? "Connected to FrostBot; the Discord chat bridge is on." : "Connected to FrostBot (linking only).");
                     warned = false;
                     backoffMs = 1000;
-                    readInbox(connection);
+                    if (onInbox != null) readInbox(connection);
+                    readLinks(connection);
                 }
                 drainWrites(connection);
                 if (!running) break;
                 var notes = connection.unwrap(PGConnection.class).getNotifications(250);
-                if ((notes != null && notes.length > 0) || ++idleTicks >= 40) { // safety poll every ~10 s
+                boolean inbox = ++idleTicks >= 40; // safety polls: inbox every ~10 s, links every ~60 s
+                boolean links = ++linkTicks >= 240;
+                if (notes != null) {
+                    for (var n : notes) {
+                        if ("mc_links".equals(n.getName())) links = true;
+                        else inbox = true;
+                    }
+                }
+                if (inbox) {
                     idleTicks = 0;
-                    readInbox(connection);
+                    if (onInbox != null) readInbox(connection);
+                }
+                if (links) {
+                    linkTicks = 0;
+                    readLinks(connection);
                 }
             } catch (SQLException e) {
                 closeQuietly(connection);
@@ -174,7 +203,8 @@ final class Bridge {
         if (c == null) throw new SQLException("jdbc-url is not a PostgreSQL URL", "08001");
         c.setAutoCommit(true);
         try (Statement st = c.createStatement()) {
-            st.execute("LISTEN mc_inbox");
+            if (onInbox != null) st.execute("LISTEN mc_inbox"); // null = links only (chat-bridge=false)
+            st.execute("LISTEN mc_links");
         }
         return c;
     }
@@ -210,6 +240,14 @@ final class Bridge {
             for (Object[] r : rows) fresh.add((Inbox) r[1]);
         }
         if (!fresh.isEmpty()) onInbox.accept(fresh);
+    }
+
+    private void readLinks(Connection c) throws SQLException {
+        Set<String> uuids = new HashSet<>();
+        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery("select mc_uuid from frostbot.mc_links")) {
+            while (rs.next()) uuids.add(rs.getString(1).toLowerCase());
+        }
+        onLinks.accept(uuids);
     }
 
     private static boolean isConnectionProblem(SQLException e) {

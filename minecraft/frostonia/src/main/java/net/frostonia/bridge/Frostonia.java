@@ -35,6 +35,7 @@ import java.util.List;
  * Frostonia: the server half of FrostBot's #dcmc chat bridge (replaces DiscordSRV).
  * Chat, joins/leaves, deaths and advancements go to Discord; Discord messages show in game;
  * {@code /link} links your account (the same link Matchbox uses), {@code /discord} the invite.
+ * Unlinked players are locked until they link (see {@link LinkGate}).
  * Players in a Matchbox game are left out both ways (no chat leaks from or into a game).
  */
 public final class Frostonia extends JavaPlugin implements Listener {
@@ -46,14 +47,28 @@ public final class Frostonia extends JavaPlugin implements Listener {
 
     private final SecureRandom random = new SecureRandom();
     private Bridge bridge;
+    private LinkGate gate;
+    private boolean chatBridge;
     private boolean matchbox;
 
     @Override
     public void onEnable() {
-        bridge = Bridge.load(this, this::showInbox);
+        // chat-bridge=false (e.g. a test server on the same database): only /link and the link
+        // check run; no chat, notices, player list or Discord messages, so the real server's
+        // #dcmc isn't touched.
+        bridge = Bridge.load(this, this::showInbox, uuids -> gate.update(uuids));
+        chatBridge = bridge != null && bridge.chatBridge();
+        // Always registered: with the bridge off it only releases players locked earlier.
+        boolean requireLink = bridge != null && !"false".equalsIgnoreCase(bridge.property("require-link", "true").trim());
+        gate = new LinkGate(this, requireLink);
+        getServer().getPluginManager().registerEvents(gate, this);
         if (bridge == null) return;
         matchbox = getServer().getPluginManager().isPluginEnabled("Matchbox");
         bridge.start();
+        if (!chatBridge) {
+            getLogger().info("chat-bridge=false: only linking is on.");
+            return;
+        }
         bridge.event("start", null, null, null, null);
         bridge.submit(c -> {
             try (PreparedStatement ps = c.prepareStatement(
@@ -70,6 +85,10 @@ public final class Frostonia extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         if (bridge == null) return;
+        if (!chatBridge) {
+            bridge.stop();
+            return;
+        }
         bridge.event("stop", null, null, null, null);
         // Mark the server down right away instead of letting the row go stale.
         bridge.submit(c -> {
@@ -218,6 +237,13 @@ public final class Frostonia extends JavaPlugin implements Listener {
             player.sendMessage(Component.text("Linking is off on this server right now.", NamedTextColor.RED));
             return true;
         }
+        giveLinkCode(player);
+        return true;
+    }
+
+    /** Makes a fresh link code (replacing any older one) and shows it in chat. */
+    void giveLinkCode(Player player) {
+        if (bridge == null) return;
         StringBuilder code = new StringBuilder(6);
         for (int i = 0; i < 6; i++) code.append(CODE_ALPHABET.charAt(random.nextInt(CODE_ALPHABET.length())));
         String uuid = player.getUniqueId().toString();
@@ -246,7 +272,6 @@ public final class Frostonia extends JavaPlugin implements Listener {
                     .append(Component.text(cmd, NamedTextColor.WHITE).clickEvent(ClickEvent.copyToClipboard(cmd)))
                     .append(Component.text(" (works for " + CODE_MINUTES + " minutes).", NamedTextColor.GRAY))));
         });
-        return true;
     }
 
     // ---------------------------------------------------------------- who to leave out

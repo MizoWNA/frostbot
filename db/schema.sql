@@ -223,6 +223,17 @@ drop trigger if exists mc_inbox_notify on frostbot.mc_inbox;
 create trigger mc_inbox_notify after insert on frostbot.mc_inbox
   for each row execute function frostbot.mc_bridge_notify('mc_inbox');
 
+-- links changed (new link, unlink, member left): the Frostonia plugin re-reads mc_links and
+-- frees or locks players right away. Name refreshes on join don't count.
+create or replace function frostbot.mc_links_notify() returns trigger language plpgsql as $$
+begin
+  perform pg_notify('mc_links', coalesce(new.mc_uuid, old.mc_uuid));
+  return null;
+end $$;
+drop trigger if exists mc_links_notify on frostbot.mc_links;
+create trigger mc_links_notify after insert or delete or update of mc_uuid, discord_id on frostbot.mc_links
+  for each row execute function frostbot.mc_links_notify();
+
 -- the plugin's restricted login (created with a password by scripts/mc-role.js)
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'matchbox_plugin') then

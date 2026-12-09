@@ -13,7 +13,7 @@ import { embed, modlog } from './util.js';
 import { acquireLock, releaseLock } from './lock.js';
 import { resumeHistoryIfNeeded, haltHistoryForShutdown } from './features/history.js';
 import { onStickyChannelMessage } from './features/sticky.js';
-import { initMatchbox, onVoiceState } from './features/matchbox.js';
+import { initMatchbox, onVoiceState, unlink } from './features/matchbox.js';
 import { initMcChat, onMcChatMessage } from './features/mcchat.js';
 
 if (!TOKEN) throw new Error('DISCORD_TOKEN is not set (see .env.example)');
@@ -109,6 +109,14 @@ client.on(Events.GuildRoleUpdate, (o, n) => {
   if (!isMain(n.guild) || !mirror.mirrorEnabled()) return;
   if (o.name !== n.name || o.hoist !== n.hoist || o.color !== n.color) mirror.syncOneRole(n).catch((e) => console.error('[mirror] role:', e.message));
   if (o.permissions.bitfield !== n.permissions.bitfield || o.position !== n.position) mirror.scheduleAccessSync(n.guild);
+});
+
+// Playing Minecraft needs a link to a current member: leaving (or a ban) drops the link, so the
+// Frostonia plugin locks that player again until they rejoin and relink.
+client.on(Events.GuildMemberRemove, async (member) => {
+  if (!isMain(member.guild)) return;
+  const name = await unlink(member.id).catch((e) => (console.error('[mc unlink]', e.message), null));
+  if (name) console.log(`[matchbox] ${member.user?.tag ?? member.id} left; unlinked Minecraft player ${name}`);
 });
 
 client.on(Events.GuildMemberAdd, async (member) => {

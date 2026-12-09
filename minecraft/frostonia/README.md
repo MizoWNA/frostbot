@@ -12,6 +12,12 @@ database login as Matchbox, so no bot token goes on the server.
 - `playerlist` in #dcmc shows who's online. The reply deletes itself after 10 seconds.
 - `/link` gives a code; typing `frst mc link CODE` in Discord links the account. This is the
   same link Matchbox uses, and everyone linked through DiscordSRV is already carried over.
+- **Players must link to play.** Someone without a link is locked: adventure mode, stuck on their
+  spot, can't hurt or be hurt, use, break, pick up, chat or run commands except `/link` and
+  `/discord`. A title tells them to link and their code is shown in chat right away. Linking in
+  Discord frees them within a second and gives their normal game mode back. Unlinking (or
+  leaving the Discord, which unlinks) locks them again. `frostonia.link.bypass` skips the
+  check (ops don't get it automatically).
 - `/discord` shows the invite.
 - Players in a Matchbox game are left out both ways, so game chat can't leak.
 - Players hidden by a vanish plugin aren't announced.
@@ -19,7 +25,7 @@ database login as Matchbox, so no bot token goes on the server.
 ## Install (on the SMP server)
 
 1. Stop the server.
-2. Put `build/libs/Frostonia-1.0.0.jar` in `plugins/`.
+2. Put `build/libs/Frostonia-1.1.0.jar (replace any older Frostonia jar)` in `plugins/`.
 3. Remove `DiscordSRV-*.jar` from `plugins/`. Keep the `plugins/DiscordSRV/` folder as a backup.
 4. Start the server. The log should say `Connected to FrostBot; the Discord chat bridge is on.`
    It reuses `plugins/Matchbox/bridge.properties`. If Matchbox isn't installed, copy that file to
@@ -27,8 +33,12 @@ database login as Matchbox, so no bot token goes on the server.
 5. In Discord, an admin runs `frst mc chat #dcmc` once.
 6. Kari's "Minecraft Bridge" bot can then be kicked from the server.
 
-Optional settings in `bridge.properties`: `discord-invite=` (default https://discord.gg/frostonia)
-and `discord-prefix=` (default `frst`).
+Optional settings in `bridge.properties`:
+- `discord-invite=` (default https://discord.gg/frostonia) and `discord-prefix=` (default `frst`).
+- `require-link=false` turns the link check off (and frees anyone it locked).
+- `chat-bridge=false` for a test server on the same database: only `/link` and the link check run,
+  so nothing is posted to #dcmc and Discord messages stay with the real server. Put it in
+  `plugins/Frostonia/bridge.properties` (a copy of Matchbox's) so Matchbox's file stays untouched.
 
 ## Build
 

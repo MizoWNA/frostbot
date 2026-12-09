@@ -35,12 +35,12 @@ async function run(ctx) {
     if (!arg) return reply(ctx.msg, 'warn', 'Type `/link` in Minecraft first, then use the code it gives you here.');
     const name = await redeemLinkCode(arg, ctx.member.id);
     return name
-      ? reply(ctx.msg, 'ok', `Linked to **${name}** in Minecraft.`)
+      ? reply(ctx.msg, 'ok', `Linked to **${name}** in Minecraft. You can play now!`)
       : reply(ctx.msg, 'bad', "That code is wrong or expired (they last 10 minutes). Get a new one with `/link` in game.");
   }
   if (sub === 'unlink') {
     const name = await unlink(ctx.member.id);
-    return reply(ctx.msg, name ? 'ok' : 'warn', name ? `Unlinked from **${name}**.` : "You weren't linked.");
+    return reply(ctx.msg, name ? 'ok' : 'warn', name ? `Unlinked from **${name}**. You can't play on the server until you link again.` : "You weren't linked.");
   }
   if (sub === 'status') {
     const ch = gameChannelId();

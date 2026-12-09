@@ -15,3 +15,8 @@ commands:
   discord:
     description: Get the Frostonia Discord invite
     usage: /discord
+
+permissions:
+  frostonia.link.bypass:
+    description: Play without linking a Discord account (ops don't get this automatically)
+    default: false
