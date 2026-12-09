@@ -8,10 +8,12 @@ import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.GameRules;
 import org.bukkit.command.Command;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -30,6 +32,9 @@ import java.security.SecureRandom;
 import java.sql.PreparedStatement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Frostonia: the server half of FrostBot's #dcmc chat bridge (replaces DiscordSRV).
@@ -56,7 +61,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
         // chat-bridge=false (e.g. a test server on the same database): only /link and the link
         // check run; no chat, notices, player list or Discord messages, so the real server's
         // #dcmc isn't touched.
-        bridge = Bridge.load(this, this::showInbox, uuids -> gate.update(uuids));
+        bridge = Bridge.load(this, this::showInbox, uuids -> gate.update(uuids), this::runConsole);
         chatBridge = bridge != null && bridge.chatBridge();
         // Always registered: with the bridge off it only releases players locked earlier.
         boolean requireLink = bridge != null && !"false".equalsIgnoreCase(bridge.property("require-link", "true").trim());
@@ -217,6 +222,59 @@ public final class Frostonia extends JavaPlugin implements Listener {
         Component line = tag.append(Component.text(m.author(), NamedTextColor.WHITE));
         if (m.replyTo() != null) line = line.append(Component.text(" (replying to " + m.replyTo() + ")", NamedTextColor.GRAY));
         return line.append(Component.text(" » ", NamedTextColor.DARK_GRAY)).append(Component.text(m.text(), NamedTextColor.WHITE));
+    }
+
+    // ---------------------------------------------------------------- frst mc run
+
+    /**
+     * {@code frst mc run <command>} from Discord: only for members whose linked account is op
+     * here (the server's own ops list, so deopping someone in game takes it away at once).
+     * Runs with console permissions; output comes back to Discord. Bridge thread, blocks ≤ 10 s.
+     */
+    private Bridge.ConsoleResult runConsole(Bridge.ConsoleRequest req) {
+        if (req.mcUuid() == null) {
+            return new Bridge.ConsoleResult(false, "Your Discord account isn't linked. Type /link in Minecraft first.");
+        }
+        String command = req.command().strip();
+        if (command.startsWith("/")) command = command.substring(1);
+        if (command.isBlank()) return new Bridge.ConsoleResult(false, "No command given.");
+        String run = command;
+        CompletableFuture<Bridge.ConsoleResult> future = new CompletableFuture<>();
+        Bukkit.getScheduler().runTask(this, () -> {
+            OfflinePlayer who;
+            try {
+                who = Bukkit.getOfflinePlayer(UUID.fromString(req.mcUuid()));
+            } catch (IllegalArgumentException e) {
+                future.complete(new Bridge.ConsoleResult(false, "Your link looks broken. Relink with /link."));
+                return;
+            }
+            if (!who.isOp()) {
+                getLogger().warning("Refused '/" + run + "' from Discord: " + req.mcName() + " is not op.");
+                future.complete(new Bridge.ConsoleResult(false, "Only ops can run server commands. Your linked account ("
+                    + req.mcName() + ") isn't op on the server."));
+                return;
+            }
+            getLogger().info(req.mcName() + " ran '/" + run + "' from Discord");
+            StringBuilder out = new StringBuilder();
+            CommandSender sender = Bukkit.getServer().createCommandSender(component ->
+                out.append(LegacyComponentSerializer.legacySection().serialize(component)).append('\n'));
+            boolean dispatched;
+            try {
+                dispatched = Bukkit.dispatchCommand(sender, run);
+            } catch (RuntimeException e) {
+                dispatched = false;
+                out.append("§cError: ").append(e.getMessage()).append('\n');
+            }
+            // Handlers report problems in red (§c) and often still return true.
+            boolean ok = dispatched && !out.toString().contains("§c");
+            if (!dispatched && out.isEmpty()) out.append("Unknown command: ").append(run.split(" ", 2)[0]);
+            future.complete(new Bridge.ConsoleResult(ok, out.toString()));
+        });
+        try {
+            return future.get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            return new Bridge.ConsoleResult(false, "The command didn't finish within 10 seconds (it may still have run).");
+        }
     }
 
     // ---------------------------------------------------------------- commands

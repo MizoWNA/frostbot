@@ -19,6 +19,10 @@ database login as Matchbox, so no bot token goes on the server.
   leaving the Discord, which unlinks) locks them again. `frostonia.link.bypass` skips the
   check (ops don't get it automatically).
 - `/discord` shows the invite.
+- `frst mc run <command>` in Discord runs any console command, but only for members whose linked
+  account is op on this server (checked against the server's ops list each time, so `/deop`
+  takes it away at once). The output comes back in Discord; every attempt is logged in the
+  server console and the bot's mod log. A test server with `chat-bridge=false` never runs them.
 - Players in a Matchbox game are left out both ways, so game chat can't leak.
 - Players hidden by a vanish plugin aren't announced.
 

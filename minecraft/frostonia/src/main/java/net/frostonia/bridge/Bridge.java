@@ -43,6 +43,19 @@ final class Bridge {
 
     record Inbox(String author, String roleName, String roleColor, String replyTo, String text) {}
 
+    /** {@code frst mc run}: who asked (their link, null if unlinked) and what to run. */
+    record ConsoleRequest(String command, String discordId, String mcUuid, String mcName) {}
+
+    record ConsoleResult(boolean ok, String output) {}
+
+    /** Checks and runs a console request; called on the bridge thread, may block (≤ ~10 s). */
+    interface Console {
+        ConsoleResult run(ConsoleRequest request);
+    }
+
+    /** Console requests older than this (server was down or busy) are refused, not run late. */
+    private static final int CONSOLE_MAX_AGE_SECONDS = 15;
+
     /** Discord messages that waited longer than this (server was down) are dropped, not shown late. */
     private static final int INBOX_MAX_AGE_SECONDS = 60;
 
@@ -50,23 +63,25 @@ final class Bridge {
     private final Properties config;
     private final Consumer<List<Inbox>> onInbox;
     private final Consumer<Set<String>> onLinks;
+    private final Console console;
     private final BlockingQueue<Task> writes = new LinkedBlockingQueue<>();
     private volatile boolean running;
     private Thread worker;
 
-    private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks) {
+    private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console) {
         this.plugin = plugin;
         this.config = config;
         // chat-bridge=false: links only, never claim Discord messages meant for the real server.
         this.onInbox = chatBridge(config) ? onInbox : null;
         this.onLinks = onLinks;
+        this.console = chatBridge(config) ? console : null; // a test server never runs real commands
     }
 
     /**
      * Reads {@code plugins/Frostonia/bridge.properties}, or Matchbox's copy when there is none,
      * so a server that already has Matchbox set up needs nothing new. Null = bridge off.
      */
-    static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks) {
+    static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console) {
         File own = new File(plugin.getDataFolder(), "bridge.properties");
         File matchbox = new File(plugin.getDataFolder().getParentFile(), "Matchbox/bridge.properties");
         File file = own.isFile() ? own : matchbox;
@@ -88,7 +103,7 @@ final class Bridge {
             }
         }
         plugin.getLogger().info("Using database login from " + file.getPath());
-        return new Bridge(plugin, props, onInbox, onLinks);
+        return new Bridge(plugin, props, onInbox, onLinks, console);
     }
 
     static boolean chatBridge(Properties config) {
@@ -156,6 +171,7 @@ final class Bridge {
                     warned = false;
                     backoffMs = 1000;
                     if (onInbox != null) readInbox(connection);
+                    if (console != null) readConsole(connection);
                     readLinks(connection);
                 }
                 drainWrites(connection);
@@ -163,9 +179,11 @@ final class Bridge {
                 var notes = connection.unwrap(PGConnection.class).getNotifications(250);
                 boolean inbox = ++idleTicks >= 40; // safety polls: inbox every ~10 s, links every ~60 s
                 boolean links = ++linkTicks >= 240;
+                boolean consoleDue = inbox;
                 if (notes != null) {
                     for (var n : notes) {
                         if ("mc_links".equals(n.getName())) links = true;
+                        else if ("mc_console".equals(n.getName())) consoleDue = true;
                         else inbox = true;
                     }
                 }
@@ -173,6 +191,7 @@ final class Bridge {
                     idleTicks = 0;
                     if (onInbox != null) readInbox(connection);
                 }
+                if (consoleDue && console != null) readConsole(connection);
                 if (links) {
                     linkTicks = 0;
                     readLinks(connection);
@@ -204,6 +223,7 @@ final class Bridge {
         c.setAutoCommit(true);
         try (Statement st = c.createStatement()) {
             if (onInbox != null) st.execute("LISTEN mc_inbox"); // null = links only (chat-bridge=false)
+            if (console != null) st.execute("LISTEN mc_console");
             st.execute("LISTEN mc_links");
         }
         return c;
@@ -240,6 +260,35 @@ final class Bridge {
             for (Object[] r : rows) fresh.add((Inbox) r[1]);
         }
         if (!fresh.isEmpty()) onInbox.accept(fresh);
+    }
+
+    /** Runs waiting {@code frst mc run} requests in order and writes each result back. */
+    private void readConsole(Connection c) throws SQLException {
+        record Pending(long id, ConsoleRequest request, double age) {}
+        List<Pending> pending = new ArrayList<>();
+        try (Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery(
+                 "select k.id, k.command, k.discord_id, l.mc_uuid, l.mc_name, extract(epoch from now() - k.created_at) as age "
+                     + "from frostbot.mc_console k left join frostbot.mc_links l on l.discord_id = k.discord_id "
+                     + "where k.done_at is null order by k.id")) {
+            while (rs.next()) {
+                pending.add(new Pending(rs.getLong("id"), new ConsoleRequest(rs.getString("command"), rs.getString("discord_id"),
+                    rs.getString("mc_uuid"), rs.getString("mc_name")), rs.getDouble("age")));
+            }
+        }
+        for (Pending p : pending) {
+            ConsoleResult result = p.age() > CONSOLE_MAX_AGE_SECONDS
+                ? new ConsoleResult(false, "Expired: the Minecraft server got this too late, so it wasn't run.")
+                : console.run(p.request());
+            try (PreparedStatement ps = c.prepareStatement(
+                "update frostbot.mc_console set done_at = now(), ok = ?, result = ?, mc_name = ? where id = ? and done_at is null")) {
+                ps.setBoolean(1, result.ok());
+                ps.setString(2, result.output());
+                ps.setString(3, p.request().mcName());
+                ps.setLong(4, p.id());
+                ps.executeUpdate();
+            }
+        }
     }
 
     private void readLinks(Connection c) throws SQLException {

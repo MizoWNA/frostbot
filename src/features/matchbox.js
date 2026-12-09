@@ -203,6 +203,25 @@ export async function unlink(discordId) {
   return rows[0]?.mc_name ?? null;
 }
 
+export const linkOf = async (discordId) => (await sql`select mc_uuid, mc_name from frostbot.mc_links where discord_id = ${discordId}`)[0] ?? null;
+
+/**
+ * `frst mc run`: queue any console command for the Frostonia plugin, which runs it only if the
+ * member's linked account is op on the server. Resolves to { ok, result, mc_name }, or null when
+ * the server didn't answer in time (the request is then cancelled so it can't run late).
+ */
+export async function runConsoleCommand(command, discordId, timeoutMs = 12_000) {
+  const [{ id }] = await sql`insert into frostbot.mc_console (command, discord_id) values (${command}, ${discordId}) returning id`;
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 400));
+    const [row] = await sql`select done_at, ok, result, mc_name from frostbot.mc_console where id = ${id}`;
+    if (row?.done_at) return row;
+  }
+  await sql`update frostbot.mc_console set done_at = now(), ok = false, result = 'Timed out in the bot' where id = ${id} and done_at is null`;
+  return null;
+}
+
 export const listLinks = () => sql`select mc_name, discord_id from frostbot.mc_links order by lower(mc_name)`;
 
 /**

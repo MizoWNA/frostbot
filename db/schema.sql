@@ -172,6 +172,21 @@ drop trigger if exists mc_commands_notify on frostbot.mc_commands;
 create trigger mc_commands_notify after insert or update on frostbot.mc_commands
   for each row execute function frostbot.mc_commands_notify();
 
+-- `frst mc run <command>`: any console command, for members whose linked Minecraft account is
+-- op. The bot checks the link; the Frostonia plugin looks the link up again itself and checks
+-- op against the server's own ops list before running anything.
+create table if not exists frostbot.mc_console (
+  id         bigserial primary key,
+  command    text not null,
+  discord_id text not null,
+  mc_name    text,          -- filled in by the plugin: who it ran as
+  created_at timestamptz not null default now(),
+  done_at    timestamptz,
+  ok         boolean,
+  result     text
+);
+create index if not exists mc_console_pending_idx on frostbot.mc_console (id) where done_at is null;
+
 -- ===================== Frostonia chat bridge (replaces DiscordSRV) =====================
 -- The Frostonia plugin (same server, same restricted login) and the bot relay #dcmc <-> game chat.
 
@@ -222,6 +237,9 @@ create trigger mc_events_notify after insert on frostbot.mc_events
 drop trigger if exists mc_inbox_notify on frostbot.mc_inbox;
 create trigger mc_inbox_notify after insert on frostbot.mc_inbox
   for each row execute function frostbot.mc_bridge_notify('mc_inbox');
+drop trigger if exists mc_console_notify on frostbot.mc_console;
+create trigger mc_console_notify after insert on frostbot.mc_console
+  for each row execute function frostbot.mc_bridge_notify('mc_console');
 
 -- links changed (new link, unlink, member left): the Frostonia plugin re-reads mc_links and
 -- frees or locks players right away. Name refreshes on join don't count.
@@ -244,6 +262,7 @@ do $$ begin
     grant select, update on frostbot.mc_commands to matchbox_plugin;
     grant update (mc_name) on frostbot.mc_links to matchbox_plugin;   -- keep names current on join
     grant insert on frostbot.mc_events to matchbox_plugin;
+    grant select, update (mc_name, done_at, ok, result) on frostbot.mc_console to matchbox_plugin;
     grant usage on sequence frostbot.mc_events_id_seq to matchbox_plugin;
     grant select, update on frostbot.mc_inbox to matchbox_plugin;
     grant select, insert, update on frostbot.mc_server to matchbox_plugin;

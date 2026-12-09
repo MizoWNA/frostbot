@@ -1,12 +1,12 @@
 // `frst mc ...`: Matchbox (Minecraft) linking, gamemaster channel and game control.
 import { ChannelType } from 'discord.js';
-import { reply, resolveChannel } from '../util.js';
+import { reply, resolveChannel, embed, modlog } from '../util.js';
 import { setSetting } from '../settings.js';
 import { chatChannelId, mcServerState } from '../features/mcchat.js';
 import { isAdmin } from '../perms.js';
 import {
   claimChannel, releaseChannel, gameChannelId, currentGame, releaseAll,
-  redeemLinkCode, unlink, listLinks, runServerCommand,
+  redeemLinkCode, unlink, listLinks, runServerCommand, linkOf, runConsoleCommand,
 } from '../features/matchbox.js';
 
 const NAME = /^[A-Za-z0-9_-]{1,32}$/;
@@ -18,6 +18,7 @@ const stripColors = (s) => s.replace(/§./g, '');
 const USAGE = [
   '`mc link <code>` link your Minecraft player (get the code with `/link` in game)',
   '`mc unlink` · `mc status`',
+  '`mc run <command>` run a server console command (only if your linked Minecraft account is op)',
   '**Admins:** `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
   '`mc create <name> [map]` · `mc start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
   '`mc map` list maps · `mc map <lobby> <map>` change a lobby\'s map',
@@ -38,6 +39,7 @@ async function run(ctx) {
       ? reply(ctx.msg, 'ok', `Linked to **${name}** in Minecraft. You can play now!`)
       : reply(ctx.msg, 'bad', "That code is wrong or expired (they last 10 minutes). Get a new one with `/link` in game.");
   }
+  if (sub === 'run') return runConsole(ctx);
   if (sub === 'unlink') {
     const name = await unlink(ctx.member.id);
     return reply(ctx.msg, name ? 'ok' : 'warn', name ? `Unlinked from **${name}**. You can't play on the server until you link again.` : "You weren't linked.");
@@ -116,6 +118,32 @@ async function run(ctx) {
   return reply(ctx.msg, 'frost', USAGE, 'Matchbox');
 }
 
+/**
+ * `mc run <command>`: anyone may ask, but the Frostonia plugin only runs it when the member's
+ * linked account is op on the server. Every attempt goes to the mod log.
+ */
+async function runConsole(ctx) {
+  const command = ctx.msg.content.trim().slice(ctx.prefix.length).trim()
+    .replace(/^\S+\s+\S+/, '') // "mc run"
+    .trim()
+    .replace(/^(["'`“”‘’])([\s\S]*)\1$/, '$2') // optional quotes around it
+    .replace(/^["“](.*)["”]$/s, '$1')
+    .trim()
+    .replace(/^\//, '');
+  if (!command) return reply(ctx.msg, 'warn', `Usage: \`${ctx.prefix} mc run <command>\`, e.g. \`${ctx.prefix} mc run time set day\`.`);
+  if (command.length > 1000) return reply(ctx.msg, 'warn', 'That command is too long.');
+  if (!(await linkOf(ctx.member.id))) return reply(ctx.msg, 'bad', 'Link your Minecraft account first: type `/link` in game. Only ops can run server commands.');
+  if (!(await mcServerState())) return reply(ctx.msg, 'warn', 'The Minecraft server is offline.');
+
+  const res = await runConsoleCommand(command, ctx.member.id);
+  const shown = command.length > 300 ? `${command.slice(0, 300)}…` : command;
+  modlog(ctx.guild, embed(res?.ok ? 'info' : 'warn',
+    `🖥️ ${ctx.member} ran \`/${shown.replace(/`/g, "'")}\` on Minecraft${res?.mc_name ? ` as **${res.mc_name}**` : ''}: ${!res ? 'no answer' : res.ok ? 'done' : 'failed or refused'}`)).catch(() => {});
+  if (!res) return reply(ctx.msg, 'warn', "The Minecraft server didn't answer in time, so the command was cancelled.");
+  const text = stripColors(res.result ?? '').trim().replace(/```/g, "'''") || 'Done (no output).';
+  return reply(ctx.msg, res.ok ? 'ok' : 'bad', '```\n' + text.slice(0, 1900) + '\n```');
+}
+
 /** Runs a console command on the Minecraft server and posts its output. */
 async function serverReply(ctx, command) {
   const res = await runServerCommand(command, ctx.member.id);
@@ -130,7 +158,7 @@ export default [
     aliases: ['matchbox'],
     perm: null, // linking is for everyone; admin subcommands check inside
     desc: 'Matchbox (Minecraft): link your player, gamemaster voice channel, game control',
-    usage: 'mc <link|unlink|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
+    usage: 'mc <link|unlink|run|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
     run,
   },
 ];
