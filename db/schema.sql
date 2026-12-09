@@ -117,7 +117,7 @@ create table if not exists frostbot.mc_links (
   linked_at  timestamptz not null default now()
 );
 
--- short-lived codes shown in game by `/matchbox link`, redeemed with `frst mc link <code>`
+-- short-lived codes shown in game by `/link` (Frostonia plugin), redeemed with `frst mc link <code>`
 create table if not exists frostbot.mc_link_codes (
   code       text primary key,
   mc_uuid    text not null,

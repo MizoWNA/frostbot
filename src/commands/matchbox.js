@@ -32,11 +32,11 @@ async function run(ctx) {
   const needAdmin = () => reply(ctx.msg, 'bad', 'Only admins can do that.');
 
   if (sub === 'link') {
-    if (!arg) return reply(ctx.msg, 'warn', 'Type `/matchbox link` in Minecraft first, then use the code it gives you here.');
+    if (!arg) return reply(ctx.msg, 'warn', 'Type `/link` in Minecraft first, then use the code it gives you here.');
     const name = await redeemLinkCode(arg, ctx.member.id);
     return name
       ? reply(ctx.msg, 'ok', `Linked to **${name}** in Minecraft.`)
-      : reply(ctx.msg, 'bad', "That code is wrong or expired (they last 10 minutes). Get a new one with `/matchbox link` in game.");
+      : reply(ctx.msg, 'bad', "That code is wrong or expired (they last 10 minutes). Get a new one with `/link` in game.");
   }
   if (sub === 'unlink') {
     const name = await unlink(ctx.member.id);
