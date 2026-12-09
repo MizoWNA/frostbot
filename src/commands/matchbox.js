@@ -18,8 +18,7 @@ const stripColors = (s) => s.replace(/§./g, '');
 const USAGE = [
   '`mc link <code>` link your Minecraft player (get the code with `/link` in game)',
   '`mc unlink` · `mc status`',
-  '`mc run <command>` run a server console command (only if your linked Minecraft account is op)',
-  '**Admins:** `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
+    '**Admins:** `mc run <command>` server console command (your linked Minecraft account must be op) · `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
   '`mc create <name> [map]` · `mc start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
   '`mc map` list maps · `mc map <lobby> <map>` change a lobby\'s map',
   '`mc timer` show timers · `mc timer <play|meeting|first-meeting|swap|blind> <time>` e.g. `mc timer play 5m`',
@@ -119,10 +118,11 @@ async function run(ctx) {
 }
 
 /**
- * `mc run <command>`: anyone may ask, but the Frostonia plugin only runs it when the member's
- * linked account is op on the server. Every attempt goes to the mod log.
+ * `mc run <command>`: Discord admins only, and the Frostonia plugin then only runs it when the
+ * member's linked account is op on the server. Every attempt goes to the mod log.
  */
 async function runConsole(ctx) {
+  if (!isAdmin(ctx.member)) return reply(ctx.msg, 'bad', 'Only admins can run server commands (and their linked Minecraft account must be op).');
   const command = ctx.msg.content.trim().slice(ctx.prefix.length).trim()
     .replace(/^\S+\s+\S+/, '') // "mc run"
     .trim()
