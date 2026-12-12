@@ -17,6 +17,7 @@
   "packageManager": "pnpm@12.23.0",
   "type": "module",
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "discord.js": "^14.28.1",
     "postgres": "^4.1.1"
   },

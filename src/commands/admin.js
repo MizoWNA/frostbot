@@ -10,6 +10,7 @@ import { mirrorStats, mirrorEnabled, syncStructure, syncRoles, syncMirrorAccess,
 import { startHistory, stopHistory, historyStatus, setSkipped, setPacked, refreshHistoryPanel } from '../features/history.js';
 import { refreshBoard } from '../features/warnings.js';
 
+const CHANNEL_KEYS = new Set(['modlog', 'hof_channel', 'hos_channel']);
 const ONOFF = new Set(['newacct', 'antinuke', 'mirror', 'rolepersist']);
 const NUMS = { warn_flag: [1, 100], min_age_days: [0, 365], antinuke_window: [3, 600], antinuke_limit: [1, 50], mirror_map_days: [1, 365] };
 
@@ -35,7 +36,7 @@ export default [
         const role = resolveRole(ctx.guild, value);
         if (!role) return reply(ctx.msg, 'bad', 'Mention a role from the main server.');
         value = role.id;
-      } else if (key === 'modlog') {
+      } else if (CHANNEL_KEYS.has(key)) {
         if (value.toLowerCase() === 'off') value = null;
         else {
           const ch = resolveChannel(ctx.guild, value);
@@ -55,7 +56,7 @@ export default [
         value = String(n);
       }
       await setSetting(ctx.guild.id, key, value);
-      await reply(ctx.msg, 'ok', `\`${key}\` → **${value === null ? 'off' : key === 'modlog' ? `<#${value}>` : key === 'mirror_mod_role' || key === 'admin_role' ? `<@&${value}>` : value}**`);
+      await reply(ctx.msg, 'ok', `\`${key}\` → **${value === null ? 'off' : CHANNEL_KEYS.has(key) ? `<#${value}>` : key === 'mirror_mod_role' || key === 'admin_role' ? `<@&${value}>` : value}**`);
       if (key === 'mirror_mod_role') await syncMirrorAccess(ctx.guild).catch(() => {});
       if (key === 'warn_flag') await refreshBoard(ctx.guild).catch(() => {});
     },
@@ -69,7 +70,7 @@ export default [
     async run(ctx) {
       const show = (k) => {
         const v = getSetting(ctx.guild.id, k);
-        if (k === 'modlog') return v ? `<#${v}>` : 'off';
+        if (CHANNEL_KEYS.has(k)) return v ? `<#${v}>` : 'off';
         if (k === 'mirror_mod_role') return v ? `<@&${v}>` : 'auto (role named Moderators)';
         if (k === 'admin_role') return v ? `<@&${v}>` : 'auto (role named Admins)';
         return v ?? 'off';

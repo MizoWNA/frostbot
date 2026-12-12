@@ -71,6 +71,7 @@ export const CATEGORY_INFO = {
   '📄 Info': { emoji: '📄', color: 0x5865f2, blurb: 'Readable .txt reports about the server, roles, members and permissions.' },
   '⛏️ Minecraft': { emoji: '⛏️', color: 0x57f287, blurb: 'The Minecraft server: linking, profiles, news, console and Matchbox games.' },
   '❄️ Frost leaderboard': { emoji: '❄️', color: 0x7dd3fc, blurb: 'Messages (Discord + Minecraft chat) and playtime rankings.' },
+  '🏆 Halls': { emoji: '🏆', color: 0xf5c542, blurb: 'Reply to a message to quote it into the hall of fame or hall of shame.' },
   '📝 To-do': { emoji: '📝', color: 0x57f287, blurb: 'Your own private to-do list. Nobody else can see or change it.' },
   '🛡️ Protection, backups & settings': { emoji: '🛡️', color: 0xa78bfa, blurb: 'Anti-nuke, new-account checks, backups, restore, the mirror and settings.' },
 };
@@ -91,6 +92,8 @@ const EXAMPLES = {
   set: ['set modlog #mod-log', 'set min_age_days 3'],
   leaderboard: ['lb', 'lb week', 'lb playtime --all'],
   backup: ['backup', 'backup txt'],
+  hof: ['hof  (as a reply to the message)', 'hof https://discord.com/channels/…'],
+  hos: ['hos  (as a reply to the message)'],
   todo: ['todo add add /sethome cooldown to help', 'todo done 3', 'todo done 2 5 7', 'todo edit 4 fix the news bar colours'],
 };
 

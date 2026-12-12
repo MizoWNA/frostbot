@@ -226,6 +226,20 @@ create table if not exists frostbot.todos (
   unique (user_id, num)
 );
 
+-- Hall of fame / shame: which messages were quoted where (ids only, no message text),
+-- so the same message can't be posted to the same hall twice.
+create table if not exists frostbot.hall_posts (
+  hall        text not null check (hall in ('fame', 'shame')),
+  message_id  text not null,
+  guild_id    text not null,
+  channel_id  text not null,
+  author_id   text not null,
+  quoted_by   text not null,
+  post_id     text,
+  created_at  timestamptz not null default now(),
+  primary key (hall, message_id)
+);
+
 -- Frost leaderboard: how many messages each member sent per day (UTC), in Discord and in
 -- Minecraft chat (by their linked account). Counts only, never message content.
 create table if not exists frostbot.msg_counts (

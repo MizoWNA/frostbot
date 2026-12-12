@@ -28,11 +28,15 @@ export const DEFAULTS = {
   rolepersist: 'off',         // give saved roles back when someone rejoins
   mc_chat_channel: null,      // Minecraft chat bridge channel, #dcmc (set with `frst mc chat #channel`)
   mc_channel: null,           // Matchbox gamemaster voice channel (set with `frst mc here`)
+  hof_channel: null,          // Hall of fame channel (`frst set hof_channel #channel`)
+  hos_channel: null,          // Hall of shame channel
   mc_playtime_roles: null,    // "10:roleId,50:roleId": roles for hours played (set with `frst mc playroles`)
 };
 
 export const SETTING_HELP = {
   modlog: 'log channel (#channel / off)',
+  hof_channel: 'hall of fame channel for `hof` (off = find the channel named hall-of-fame or hof)',
+  hos_channel: 'hall of shame channel for `hos` (off = find the channel named hall-of-shame or hos)',
   warn_flag: 'flag members once they reach N warnings',
   newacct: 'kick new accounts (on/off)',
   min_age_days: 'minimum account age in days',
