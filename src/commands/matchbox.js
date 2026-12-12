@@ -6,6 +6,7 @@ import { chatChannelId, mcServerState } from '../features/mcchat.js';
 import { isAdmin } from '../perms.js';
 import { mcStartConfigured, pressStart, waitForOnline } from '../features/mcstart.js';
 import { profileCmd, playrolesCmd } from './frost.js';
+import { commandCard } from './helpui.js';
 import {
   claimChannel, releaseChannel, gameChannelId, currentGame, releaseAll,
   redeemLinkCode, unlink, listLinks, runServerCommand, linkOf, runConsoleCommand,
@@ -18,19 +19,9 @@ const MAP = /^[A-Za-z0-9_-]{1,32}$/;
 const SERVER_VERBS = new Set(['create', 'start', 'forcestart', 'stop', 'skip']);
 const stripColors = (s) => s.replace(/§./g, '');
 
-const USAGE = [
-  '`mc link <code>` link your Minecraft player (get the code with `/link` in game)',
-  '`mc unlink` · `mc status` · `mc start` wake the server up (linked players)',
-  '`mc profile [@member|player]` playtime, deaths, kills, last seen · `lb` the Frost leaderboard',
-  '**Admins:** `mc run <command>` server console command (your linked Minecraft account must be op)',
-  '`mc news <text>` news bar at the top of everyone\'s screen in game (Discord timestamps count down) · `mc news` list · `mc news clear [id]`',
-  '`mc playroles` roles for hours played · `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
-  '`mc create <name> [map]` · `mc start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
-  '`mc map` list maps · `mc map <lobby> <map>` change a lobby\'s map',
-  '`mc timer` show timers · `mc timer <play|meeting|first-meeting|swap|blind> <time>` e.g. `mc timer play 5m`',
-  '`mc links` · `mc unmute` (unmute everyone the bot muted)',
-  '`mc chat #channel` the Minecraft chat bridge channel · `mc chat off`',
-].join('\n');
+
+const MC_COMMAND = { name: 'mc', desc: 'The Minecraft server: linking, profiles, news, console and Matchbox games', aliases: ['matchbox'], perm: null };
+const mcPermLabel = () => 'Everyone (admin parts need the admin role)';
 
 async function run(ctx) {
   const [sub = 'status', arg] = ctx.args.map((a, i) => (i === 0 ? a.toLowerCase() : a));
@@ -45,7 +36,7 @@ async function run(ctx) {
       : reply(ctx.msg, 'bad', "That code is wrong or expired (they last 10 minutes). Get a new one with `/link` in game.");
   }
   if (sub === 'run') return runConsole(ctx);
-  if (sub === 'start') return startServer(ctx);
+  if (sub === 'start' && !arg) return startServer(ctx); // `mc start <lobby>` is Matchbox's game start
   if (sub === 'profile' || sub === 'p' || sub === 'stats') return profileCmd(ctx);
   if (sub === 'playroles') return playrolesCmd(ctx);
   if (sub === 'unlink') {
@@ -63,7 +54,7 @@ async function run(ctx) {
     ].join('\n'), 'Minecraft');
   }
 
-  if (!admin) return sub === 'help' ? reply(ctx.msg, 'frost', USAGE, 'Matchbox') : needAdmin();
+  if (!admin) return sub === 'help' ? ctx.msg.reply({ embeds: [commandCard(ctx, MC_COMMAND, mcPermLabel)], allowedMentions: { repliedUser: false } }) : needAdmin();
 
   if (sub === 'news') return news(ctx);
   if (sub === 'here') {
@@ -124,7 +115,7 @@ async function run(ctx) {
     if (!arg || !NAME.test(arg)) return reply(ctx.msg, 'warn', `Usage: \`${ctx.prefix} mc ${sub} <name>\` (letters, numbers, - and _).`);
     return serverReply(ctx, `matchbox ${sub} ${arg}`);
   }
-  return reply(ctx.msg, 'frost', USAGE, 'Matchbox');
+  return ctx.msg.reply({ embeds: [commandCard(ctx, MC_COMMAND, mcPermLabel)], allowedMentions: { repliedUser: false } });
 }
 
 /**

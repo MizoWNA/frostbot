@@ -11,13 +11,16 @@ import admin from './admin.js';
 import info from './info.js';
 import matchbox from './matchbox.js';
 import frost from './frost.js';
+import todo from './todo.js';
+import { sendPaged, helpPages, commandCard, guidePages } from './helpui.js';
 
 const GROUPS = [
   ['🔨 Moderation', moderation],
   ['⚠️ Warnings', warnings],
   ['📄 Info', info],
-  ['🎮 Matchbox', matchbox],
+  ['⛏️ Minecraft', matchbox],
   ['❄️ Frost leaderboard', frost],
+  ['📝 To-do', todo],
   ['🛡️ Protection, backups & settings', admin],
 ];
 
@@ -34,24 +37,32 @@ const help = {
   aliases: ['commands', 'h'],
   perm: null,
   fromMirror: true,
-  usage: 'help [command]',
+  usage: 'help [command | category]',
+  desc: 'This menu, or one command in detail with examples',
   async run(ctx) {
-    const c = ctx.args[0] && commands.get(ctx.args[0].toLowerCase());
-    if (c) {
-      return reply(ctx.msg, 'frost', [
-        c.desc ?? '',
-        `**Usage:** \`${PREFIX} ${c.usage}\``,
-        c.aliases?.length ? `**Aliases:** ${c.aliases.map((a) => `\`${a}\``).join(', ')}` : '',
-      ].filter(Boolean).join('\n'), `${PREFIX} ${c.name}`);
-    }
-    const e = embed('frost', `Prefix: \`${PREFIX} \` · \`${PREFIX} help <command>\` for details`, '❄️ Frostbot commands');
-    for (const [title, list] of GROUPS) {
-      const visible = list.filter((c) => canUse(ctx, c));
-      if (visible.length) e.addFields({ name: title, value: visible.map((c) => `\`${c.name}\` ${c.desc}`).join('\n').slice(0, 1024) });
-    }
-    return ctx.msg.reply({ embeds: [e], allowedMentions: { repliedUser: false } });
+    const q = ctx.args.join(' ').toLowerCase();
+    const c = q && commands.get(q.split(' ')[0]);
+    if (c) return ctx.msg.reply({ embeds: [commandCard(ctx, c, permLabel)], allowedMentions: { repliedUser: false } });
+    const { pages, menu } = helpPages(ctx, GROUPS, canUse);
+    // `help minecraft`, `help warnings`… opens that page.
+    const start = q ? Math.max(0, menu.findIndex((m) => m.label.toLowerCase().includes(q))) : 0;
+    return sendPaged(ctx.msg, pages, menu, start);
   },
 };
+const guide = {
+  name: 'guide',
+  aliases: ['modguide'],
+  perm: 'mod',
+  fromMirror: true,
+  usage: 'guide',
+  desc: 'A quick tour of FrostBot for mods',
+  async run(ctx) {
+    const { pages, menu } = guidePages(ctx);
+    return sendPaged(ctx.msg, pages, menu);
+  },
+};
+commands.set('guide', guide);
+commands.set('modguide', guide);
 commands.set('help', help);
 for (const a of help.aliases) commands.set(a, help);
 

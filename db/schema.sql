@@ -213,6 +213,19 @@ create table if not exists frostbot.mc_stats (
   updated_at   timestamptz not null default now()
 );
 
+-- `frst todo`: personal to-do lists. Every query is scoped to the person's own user_id, so
+-- nobody can see or change anyone else's. num = their own task number (1, 2, 3…), stable.
+create table if not exists frostbot.todos (
+  id         bigserial primary key,
+  user_id    text not null,
+  num        integer not null,
+  text       text not null,
+  done       boolean not null default false,
+  created_at timestamptz not null default now(),
+  done_at    timestamptz,
+  unique (user_id, num)
+);
+
 -- Frost leaderboard: how many messages each member sent per day (UTC), in Discord and in
 -- Minecraft chat (by their linked account). Counts only, never message content.
 create table if not exists frostbot.msg_counts (
