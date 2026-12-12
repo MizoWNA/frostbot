@@ -1,6 +1,6 @@
 // `frst lb` (the Frost leaderboard), `frst mc profile` and `frst mc playroles`.
 import { EmbedBuilder } from 'discord.js';
-import { reply, resolveMember, resolveRole, COLORS } from '../util.js';
+import { reply, resolveMember, resolveRole, COLORS, takeFlag } from '../util.js';
 import { setSetting } from '../settings.js';
 import { MAIN_GUILD_ID } from '../config.js';
 import { isAdmin } from '../perms.js';
@@ -18,8 +18,23 @@ const face = (name, skin) => `https://mc-heads.net/avatar/${encodeURIComponent(s
 const MEDALS = ['🥇', '🥈', '🥉'];
 const PERIODS = { today: 'today', day: 'today', daily: 'today', week: 'week', weekly: 'week', all: 'all', alltime: 'all' };
 
-/** `lb [today|week|all|playtime]` */
+/**
+ * Keeps the first `n` rows whose member is still in the server (unless `everyone`): people who
+ * left or were banned drop off the board but keep their counts.
+ */
+async function inServer(guild, rows, everyone, n = 10) {
+  if (everyone) return rows.slice(0, n);
+  const missing = rows.map((r) => r.discord_id).filter((id) => !guild.members.cache.has(id));
+  for (let i = 0; i < missing.length; i += 100) {
+    await guild.members.fetch({ user: missing.slice(i, i + 100) }).catch(() => null);
+  }
+  return rows.filter((r) => guild.members.cache.has(r.discord_id)).slice(0, n);
+}
+
+/** `lb [today|week|all|playtime] [--all]` */
 async function leaderboard(ctx) {
+  const everyone = takeFlag(ctx.args, '--all') || takeFlag(ctx.args, '-a') || takeFlag(ctx.args, '--everyone');
+  const who = everyone ? ' · everyone, incl. left & banned' : '';
   const arg = ctx.args[0]?.toLowerCase();
   if (arg === 'backfill') {
     if (!isAdmin(ctx.member)) return reply(ctx.msg, 'bad', 'Only admins can do that.');
@@ -31,18 +46,18 @@ async function leaderboard(ctx) {
     ].join('\n'), '❄️ Frost leaderboard backfill');
   }
   if (arg === 'playtime' || arg === 'time' || arg === 'pt') {
-    const rows = await playtimeBoard();
-    if (!rows.length) return reply(ctx.msg, 'frost', 'No playtime yet.', '⏱️ Playtime leaderboard');
+    const rows = await inServer(ctx.guild, await playtimeBoard(100), everyone);
+    if (!rows.length) return reply(ctx.msg, 'frost', 'No playtime yet.', `⏱️ Playtime leaderboard${who}`);
     const lines = rows.map((r, i) => `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.discord_id}> · ${r.mc_name} · **${hours(r.play_ticks)}**`);
-    return reply(ctx.msg, 'frost', lines.join('\n'), '⏱️ Playtime leaderboard');
+    return reply(ctx.msg, 'frost', lines.join('\n'), `⏱️ Playtime leaderboard${who}`);
   }
   const period = PERIODS[arg] ?? 'all';
-  const rows = await messageBoard(period);
-  const title = `❄️ Frost leaderboard · ${period === 'today' ? 'today' : period === 'week' ? 'last 7 days' : 'all time'}`;
+  const rows = await inServer(ctx.guild, await messageBoard(period, 100), everyone);
+  const title = `❄️ Frost leaderboard · ${period === 'today' ? 'today' : period === 'week' ? 'last 7 days' : 'all time'}${who}`;
   if (!rows.length) return reply(ctx.msg, 'frost', 'No messages counted yet.', title);
   const lines = rows.map((r, i) => `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.discord_id}> · **${r.total}** (${r.discord} Discord · ${r.mc} Minecraft)`);
   const b = await backfillStatus();
-  const note = b.state === 'done' ? '' : ' Old messages are still being counted.';
+  const note = (b.state === 'done' ? '' : ' Old messages are still being counted.') + (everyone ? '' : ' `--all` includes people who left or were banned.');
   return reply(ctx.msg, 'frost', `${lines.join('\n')}\n\n-# Discord messages + Minecraft chat.${note} \`${ctx.prefix} lb today|week|playtime\``, title);
 }
 
@@ -123,7 +138,7 @@ export default [
     aliases: ['lb', 'top'],
     perm: null,
     desc: 'The Frost leaderboard: Discord messages + Minecraft chat (or playtime)',
-    usage: 'lb [today|week|all|playtime]',
+    usage: 'lb [today|week|all|playtime] [--all]',
     run: leaderboard,
   },
 ];
