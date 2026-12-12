@@ -15,8 +15,24 @@ commands:
   discord:
     description: Get the Frostonia Discord invite
     usage: /discord
+  sethome:
+    description: Set your home where you're standing
+    usage: /sethome
+  home:
+    description: Teleport to your home (has a cooldown)
+    usage: /home
+  news:
+    description: Show the server news again, or hide it with /news hide
+    usage: /news [hide]
+  homecooldown:
+    description: Show or change the /home cooldown, or reset a player's
+    usage: /homecooldown [time|off|reset <player>]
+    permission: frostonia.home.admin
 
 permissions:
   frostonia.link.bypass:
     description: Play without linking a Discord account (ops don't get this automatically)
     default: false
+  frostonia.home.admin:
+    description: Change the /home cooldown and reset players' cooldowns
+    default: op

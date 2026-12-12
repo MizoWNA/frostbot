@@ -40,7 +40,8 @@ import java.util.concurrent.TimeUnit;
  * Frostonia: the server half of FrostBot's #dcmc chat bridge (replaces DiscordSRV).
  * Chat, joins/leaves, deaths and advancements go to Discord; Discord messages show in game;
  * {@code /link} links your account (the same link Matchbox uses), {@code /discord} the invite.
- * Unlinked players are locked until they link (see {@link LinkGate}).
+ * Unlinked players are locked until they link (see {@link LinkGate}). {@code /sethome} and
+ * {@code /home} with a cooldown live in {@link Homes}; {@code frst mc news} boss bars in {@link News}.
  * Players in a Matchbox game are left out both ways (no chat leaks from or into a game).
  */
 public final class Frostonia extends JavaPlugin implements Listener {
@@ -53,6 +54,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
     private final SecureRandom random = new SecureRandom();
     private Bridge bridge;
     private LinkGate gate;
+    private News news;
     private boolean chatBridge;
     private boolean matchbox;
 
@@ -61,14 +63,19 @@ public final class Frostonia extends JavaPlugin implements Listener {
         // chat-bridge=false (e.g. a test server on the same database): only /link and the link
         // check run; no chat, notices, player list or Discord messages, so the real server's
         // #dcmc isn't touched.
-        bridge = Bridge.load(this, this::showInbox, uuids -> gate.update(uuids), this::runConsole);
+        bridge = Bridge.load(this, this::showInbox, uuids -> gate.update(uuids), this::runConsole, list -> news.update(list));
         chatBridge = bridge != null && bridge.chatBridge();
         // Always registered: with the bridge off it only releases players locked earlier.
         boolean requireLink = bridge != null && !"false".equalsIgnoreCase(bridge.property("require-link", "true").trim());
         gate = new LinkGate(this, requireLink);
         getServer().getPluginManager().registerEvents(gate, this);
-        if (bridge == null) return;
         matchbox = getServer().getPluginManager().isPluginEnabled("Matchbox");
+        Homes homes = new Homes(this);
+        for (String name : List.of("sethome", "home", "homecooldown")) getCommand(name).setExecutor(homes);
+        news = new News(this);
+        getServer().getPluginManager().registerEvents(news, this);
+        getCommand("news").setExecutor(news);
+        if (bridge == null) return;
         bridge.start();
         if (!chatBridge) {
             getLogger().info("chat-bridge=false: only linking is on.");
@@ -344,7 +351,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
         return false;
     }
 
-    private boolean inMatchboxGame(Player p) {
+    boolean inMatchboxGame(Player p) {
         if (!matchbox) return false;
         try {
             return com.ohacd.matchbox.api.MatchboxAPI.getPlayerSession(p).isPresent();

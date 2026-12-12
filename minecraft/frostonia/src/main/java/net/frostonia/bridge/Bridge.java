@@ -30,6 +30,7 @@ import java.util.function.Consumer;
  *   <li>{@code frostbot.mc_server}: who's online, refreshed every 15 s (stale = server down).</li>
  *   <li>{@code frostbot.mc_links}: the linked UUIDs, re-read whenever a link changes (NOTIFY
  *       {@code mc_links}) and handed to {@code onLinks}, so a new link frees the player at once.</li>
+ *   <li>{@code frostbot.mc_news}: current announcements, re-read on NOTIFY {@code mc_news}.</li>
  * </ul>
  * Lost connections retry with backoff and keep queued writes, so a database hiccup only delays
  * messages. Login: the same restricted {@code matchbox_plugin} role as Matchbox
@@ -48,6 +49,9 @@ final class Bridge {
 
     record ConsoleResult(boolean ok, String output) {}
 
+    /** {@code frst mc news}: an announcement for the boss bar. Times in epoch ms (expires 0 = never). */
+    record News(long id, String text, long createdAt, long expiresAt) {}
+
     /** Checks and runs a console request; called on the bridge thread, may block (≤ ~10 s). */
     interface Console {
         ConsoleResult run(ConsoleRequest request);
@@ -64,24 +68,28 @@ final class Bridge {
     private final Consumer<List<Inbox>> onInbox;
     private final Consumer<Set<String>> onLinks;
     private final Console console;
+    private final Consumer<List<News>> onNews;
     private final BlockingQueue<Task> writes = new LinkedBlockingQueue<>();
     private volatile boolean running;
     private Thread worker;
 
-    private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console) {
+    private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console,
+                   Consumer<List<News>> onNews) {
         this.plugin = plugin;
         this.config = config;
         // chat-bridge=false: links only, never claim Discord messages meant for the real server.
         this.onInbox = chatBridge(config) ? onInbox : null;
         this.onLinks = onLinks;
         this.console = chatBridge(config) ? console : null; // a test server never runs real commands
+        this.onNews = onNews;
     }
 
     /**
      * Reads {@code plugins/Frostonia/bridge.properties}, or Matchbox's copy when there is none,
      * so a server that already has Matchbox set up needs nothing new. Null = bridge off.
      */
-    static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console) {
+    static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console,
+                       Consumer<List<News>> onNews) {
         File own = new File(plugin.getDataFolder(), "bridge.properties");
         File matchbox = new File(plugin.getDataFolder().getParentFile(), "Matchbox/bridge.properties");
         File file = own.isFile() ? own : matchbox;
@@ -103,7 +111,7 @@ final class Bridge {
             }
         }
         plugin.getLogger().info("Using database login from " + file.getPath());
-        return new Bridge(plugin, props, onInbox, onLinks, console);
+        return new Bridge(plugin, props, onInbox, onLinks, console, onNews);
     }
 
     static boolean chatBridge(Properties config) {
@@ -173,6 +181,7 @@ final class Bridge {
                     if (onInbox != null) readInbox(connection);
                     if (console != null) readConsole(connection);
                     readLinks(connection);
+                    readNews(connection);
                 }
                 drainWrites(connection);
                 if (!running) break;
@@ -180,9 +189,11 @@ final class Bridge {
                 boolean inbox = ++idleTicks >= 40; // safety polls: inbox every ~10 s, links every ~60 s
                 boolean links = ++linkTicks >= 240;
                 boolean consoleDue = inbox;
+                boolean news = links;
                 if (notes != null) {
                     for (var n : notes) {
                         if ("mc_links".equals(n.getName())) links = true;
+                        else if ("mc_news".equals(n.getName())) news = true;
                         else if ("mc_console".equals(n.getName())) consoleDue = true;
                         else inbox = true;
                     }
@@ -196,6 +207,7 @@ final class Bridge {
                     linkTicks = 0;
                     readLinks(connection);
                 }
+                if (news) readNews(connection);
             } catch (SQLException e) {
                 closeQuietly(connection);
                 connection = null;
@@ -225,6 +237,7 @@ final class Bridge {
             if (onInbox != null) st.execute("LISTEN mc_inbox"); // null = links only (chat-bridge=false)
             if (console != null) st.execute("LISTEN mc_console");
             st.execute("LISTEN mc_links");
+            st.execute("LISTEN mc_news");
         }
         return c;
     }
@@ -297,6 +310,17 @@ final class Bridge {
             while (rs.next()) uuids.add(rs.getString(1).toLowerCase());
         }
         onLinks.accept(uuids);
+    }
+
+    private void readNews(Connection c) throws SQLException {
+        List<News> news = new ArrayList<>();
+        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(
+            "select id, text, extract(epoch from created_at) * 1000 as created, "
+                + "coalesce(extract(epoch from expires_at) * 1000, 0) as expires from frostbot.mc_news "
+                + "where cleared_at is null and (expires_at is null or expires_at > now()) order by id")) {
+            while (rs.next()) news.add(new News(rs.getLong("id"), rs.getString("text"), rs.getLong("created"), rs.getLong("expires")));
+        }
+        onNews.accept(news);
     }
 
     private static boolean isConnectionProblem(SQLException e) {

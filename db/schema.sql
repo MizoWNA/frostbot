@@ -187,6 +187,17 @@ create table if not exists frostbot.mc_console (
 );
 create index if not exists mc_console_pending_idx on frostbot.mc_console (id) where done_at is null;
 
+-- `frst mc news`: announcements shown in game as boss bars at the top of the screen.
+-- <t:unix> / <t:unix:R> in the text become live countdowns. Shown until cleared or expires_at.
+create table if not exists frostbot.mc_news (
+  id         bigserial primary key,
+  text       text not null,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,   -- null = until cleared; the bot sets 1 hour after the last countdown
+  cleared_at timestamptz
+);
+
 -- ===================== Frostonia chat bridge (replaces DiscordSRV) =====================
 -- The Frostonia plugin (same server, same restricted login) and the bot relay #dcmc <-> game chat.
 
@@ -240,6 +251,9 @@ create trigger mc_inbox_notify after insert on frostbot.mc_inbox
 drop trigger if exists mc_console_notify on frostbot.mc_console;
 create trigger mc_console_notify after insert on frostbot.mc_console
   for each row execute function frostbot.mc_bridge_notify('mc_console');
+drop trigger if exists mc_news_notify on frostbot.mc_news;
+create trigger mc_news_notify after insert or update on frostbot.mc_news
+  for each row execute function frostbot.mc_bridge_notify('mc_news');
 
 -- links changed (new link, unlink, member left): the Frostonia plugin re-reads mc_links and
 -- frees or locks players right away. Name refreshes on join don't count.
@@ -266,5 +280,6 @@ do $$ begin
     grant usage on sequence frostbot.mc_events_id_seq to matchbox_plugin;
     grant select, update on frostbot.mc_inbox to matchbox_plugin;
     grant select, insert, update on frostbot.mc_server to matchbox_plugin;
+    grant select on frostbot.mc_news to matchbox_plugin;
   end if;
 end $$;

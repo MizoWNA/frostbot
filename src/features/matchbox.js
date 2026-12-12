@@ -239,3 +239,41 @@ export async function runServerCommand(command, requestedBy, timeoutMs = 10_000)
   }
   return null;
 }
+
+// ---------------------------------------------------------------- news (boss bars in game)
+
+/**
+ * Discord text → what the boss bar can show: mentions become names, custom and unicode emoji
+ * are dropped (Minecraft can't draw them), <t:...> timestamps stay (the plugin counts them down).
+ */
+export function newsText(text, guild) {
+  return text
+    .replace(/<@!?(\d+)>/g, (_, id) => `@${guild.members.cache.get(id)?.displayName ?? 'someone'}`)
+    .replace(/<@&(\d+)>/g, (_, id) => `@${guild.roles.cache.get(id)?.name ?? 'role'}`)
+    .replace(/<#(\d+)>/g, (_, id) => `#${guild.channels.cache.get(id)?.name ?? 'channel'}`)
+    .replace(/<a?:\w+:\d+>/g, '')
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}‍️]/gu, '')
+    .replace(/\*|__|~~|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Shown until cleared, or until 1 hour after the last countdown in it. */
+export async function addNews(text, discordId) {
+  const stamps = [...text.matchAll(/<t:(-?\d{1,13})(?::[tTdDfFR])?>/g)].map((m) => Number(m[1]));
+  const expires = stamps.length ? new Date((Math.max(...stamps) + 3600) * 1000) : null;
+  const [row] = await sql`insert into frostbot.mc_news (text, created_by, expires_at)
+    values (${text}, ${discordId}, ${expires}) returning id, expires_at`;
+  return row;
+}
+
+export const currentNews = () => sql`select id, text, expires_at from frostbot.mc_news
+  where cleared_at is null and (expires_at is null or expires_at > now()) order by id`;
+
+/** Clears one item (by id) or all of them; returns how many. */
+export async function clearNews(id = null) {
+  const rows = id == null
+    ? await sql`update frostbot.mc_news set cleared_at = now() where cleared_at is null returning id`
+    : await sql`update frostbot.mc_news set cleared_at = now() where cleared_at is null and id = ${id} returning id`;
+  return rows.length;
+}

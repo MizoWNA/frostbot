@@ -19,17 +19,29 @@ database login as Matchbox, so no bot token goes on the server.
   leaving the Discord, which unlinks) locks them again. `frostonia.link.bypass` skips the
   check (ops don't get it automatically).
 - `/discord` shows the invite.
+- `/sethome` saves your home (one per player), `/home` takes you there. `/home` has a cooldown,
+  1 hour by default, counted from your last `/home`. Neither works during a Matchbox game.
+  Admins (`frostonia.home.admin`, ops by default) use `/homecooldown` to see it,
+  `/homecooldown 30m` (or `2h`, `1h30m`, `off`) to change it for everyone at once, and
+  `/homecooldown reset <player>` to clear one online player's cooldown. The setting is
+  `home-cooldown-seconds` in `plugins/Frostonia/config.yml`.
 - `frst mc run <command>` in Discord runs any console command, but only for Discord admins whose
   linked account is op on this server (checked against the server's ops list each time, so `/deop`
   takes it away at once). The output comes back in Discord; every attempt is logged in the
   server console and the bot's mod log. A test server with `chat-bridge=false` never runs them.
+- **News bar:** `frst mc news <text>` (Discord admins) puts a boss bar at the top of everyone's
+  screen. Discord timestamps (`<t:1797112800:R>`) count down live and the bar fills up as the
+  time gets closer; it goes away an hour after the countdown, or with `frst mc news clear [id]`.
+  `frst mc news` lists what's up. Players see a hint on join; `/news hide` hides the current news
+  (anything newer still shows) and `/news` brings it back. Up to 3 bars at once, none during
+  Matchbox games.
 - Players in a Matchbox game are left out both ways, so game chat can't leak.
 - Players hidden by a vanish plugin aren't announced.
 
 ## Install (on the SMP server)
 
 1. Stop the server.
-2. Put `build/libs/Frostonia-1.1.0.jar (replace any older Frostonia jar)` in `plugins/`.
+2. Put `build/libs/Frostonia-1.3.0.jar (replace any older Frostonia jar)` in `plugins/`.
 3. Remove `DiscordSRV-*.jar` from `plugins/`. Keep the `plugins/DiscordSRV/` folder as a backup.
 4. Start the server. The log should say `Connected to FrostBot; the Discord chat bridge is on.`
    It reuses `plugins/Matchbox/bridge.properties`. If Matchbox isn't installed, copy that file to

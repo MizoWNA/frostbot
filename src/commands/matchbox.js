@@ -7,6 +7,7 @@ import { isAdmin } from '../perms.js';
 import {
   claimChannel, releaseChannel, gameChannelId, currentGame, releaseAll,
   redeemLinkCode, unlink, listLinks, runServerCommand, linkOf, runConsoleCommand,
+  newsText, addNews, currentNews, clearNews,
 } from '../features/matchbox.js';
 
 const NAME = /^[A-Za-z0-9_-]{1,32}$/;
@@ -18,7 +19,9 @@ const stripColors = (s) => s.replace(/§./g, '');
 const USAGE = [
   '`mc link <code>` link your Minecraft player (get the code with `/link` in game)',
   '`mc unlink` · `mc status`',
-    '**Admins:** `mc run <command>` server console command (your linked Minecraft account must be op) · `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
+  '**Admins:** `mc run <command>` server console command (your linked Minecraft account must be op)',
+  '`mc news <text>` news bar at the top of everyone\'s screen in game (Discord timestamps count down) · `mc news` list · `mc news clear [id]`',
+  '`mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
   '`mc create <name> [map]` · `mc start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
   '`mc map` list maps · `mc map <lobby> <map>` change a lobby\'s map',
   '`mc timer` show timers · `mc timer <play|meeting|first-meeting|swap|blind> <time>` e.g. `mc timer play 5m`',
@@ -56,6 +59,7 @@ async function run(ctx) {
 
   if (!admin) return sub === 'help' ? reply(ctx.msg, 'frost', USAGE, 'Matchbox') : needAdmin();
 
+  if (sub === 'news') return news(ctx);
   if (sub === 'here') {
     const channel = ctx.member.voice?.channel;
     if (!channel || channel.guild.id !== ctx.guild.id || channel.type !== ChannelType.GuildVoice) {
@@ -144,6 +148,36 @@ async function runConsole(ctx) {
   return reply(ctx.msg, res.ok ? 'ok' : 'bad', '```\n' + text.slice(0, 1900) + '\n```');
 }
 
+/** `mc news [text | clear [id]]`: the boss bar news in game (Frostonia plugin). */
+async function news(ctx) {
+  const raw = ctx.msg.content.trim().slice(ctx.prefix.length).trim().replace(/^\S+\s+\S+/, '').trim();
+  const p = ctx.prefix;
+  if (!raw) {
+    const rows = await currentNews();
+    if (!rows.length) return reply(ctx.msg, 'frost', `No news in game right now. Post some with \`${p} mc news <text>\`.`, 'Minecraft news');
+    return reply(ctx.msg, 'frost', rows.map((r) => `\`#${r.id}\` ${r.text}${r.expires_at ? ` (until <t:${Math.floor(r.expires_at / 1000)}:R>)` : ''}`).join('\n').slice(0, 4000)
+      + `\n\nRemove one with \`${p} mc news clear <id>\`, or all with \`${p} mc news clear\`.`, 'Minecraft news');
+  }
+  const clear = raw.match(/^clear(?:\s+#?(\d+))?$/i);
+  if (clear) {
+    const n = await clearNews(clear[1] ? Number(clear[1]) : null);
+    return reply(ctx.msg, n ? 'ok' : 'warn', n ? `Removed ${n === 1 ? 'that news' : `${n} news items`} from the game.` : 'Nothing to remove.');
+  }
+  const text = newsText(raw, ctx.guild);
+  if (!text) return reply(ctx.msg, 'warn', 'That has nothing Minecraft can show (only emoji?).');
+  if (text.replace(/<t:[^>]+>/g, 'in 00h 00m').length > 120) {
+    return reply(ctx.msg, 'warn', 'Too long for the bar (120 characters max). Keep it to one short line.');
+  }
+  const row = await addNews(text, ctx.member.id);
+  modlog(ctx.guild, embed('info', `📰 ${ctx.member} posted Minecraft news \`#${row.id}\`: ${text}`)).catch(() => {});
+  return reply(ctx.msg, 'ok', [
+    `News \`#${row.id}\` is now at the top of everyone's screen in game:`,
+    `> ${text}`,
+    row.expires_at ? `It goes away by itself <t:${Math.floor(row.expires_at / 1000)}:R> (1 hour after the countdown).` : `It stays until you run \`${p} mc news clear ${row.id}\`.`,
+    'Players can hide it with `/news hide`.',
+  ].join('\n'));
+}
+
 /** Runs a console command on the Minecraft server and posts its output. */
 async function serverReply(ctx, command) {
   const res = await runServerCommand(command, ctx.member.id);
@@ -158,7 +192,7 @@ export default [
     aliases: ['matchbox'],
     perm: null, // linking is for everyone; admin subcommands check inside
     desc: 'Matchbox (Minecraft): link your player, gamemaster voice channel, game control',
-    usage: 'mc <link|unlink|run|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
+    usage: 'mc <link|unlink|run|news|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
     run,
   },
 ];
