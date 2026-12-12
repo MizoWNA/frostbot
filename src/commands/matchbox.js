@@ -4,6 +4,7 @@ import { reply, resolveChannel, embed, modlog } from '../util.js';
 import { setSetting } from '../settings.js';
 import { chatChannelId, mcServerState } from '../features/mcchat.js';
 import { isAdmin } from '../perms.js';
+import { mcStartConfigured, pressStart, waitForOnline } from '../features/mcstart.js';
 import {
   claimChannel, releaseChannel, gameChannelId, currentGame, releaseAll,
   redeemLinkCode, unlink, listLinks, runServerCommand, linkOf, runConsoleCommand,
@@ -18,7 +19,7 @@ const stripColors = (s) => s.replace(/§./g, '');
 
 const USAGE = [
   '`mc link <code>` link your Minecraft player (get the code with `/link` in game)',
-  '`mc unlink` · `mc status`',
+  '`mc unlink` · `mc status` · `mc start` wake the server up (linked players)',
   '**Admins:** `mc run <command>` server console command (your linked Minecraft account must be op)',
   '`mc news <text>` news bar at the top of everyone\'s screen in game (Discord timestamps count down) · `mc news` list · `mc news clear [id]`',
   '`mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
@@ -42,6 +43,7 @@ async function run(ctx) {
       : reply(ctx.msg, 'bad', "That code is wrong or expired (they last 10 minutes). Get a new one with `/link` in game.");
   }
   if (sub === 'run') return runConsole(ctx);
+  if (sub === 'start') return startServer(ctx);
   if (sub === 'unlink') {
     const name = await unlink(ctx.member.id);
     return reply(ctx.msg, name ? 'ok' : 'warn', name ? `Unlinked from **${name}**. You can't play on the server until you link again.` : "You weren't linked.");
@@ -148,6 +150,40 @@ async function runConsole(ctx) {
   return reply(ctx.msg, res.ok ? 'ok' : 'bad', '```\n' + text.slice(0, 1900) + '\n```');
 }
 
+let starting = null; // the start in progress (one at a time)
+let lastStart = 0;
+const START_COOLDOWN_MS = 2 * 60_000;
+
+/**
+ * `mc start`: wakes the server (Nodecraft), for anyone with a linked Minecraft account or an
+ * admin. One start at a time, then a 2 minute pause; replies again once the server is online.
+ */
+async function startServer(ctx) {
+  if (!mcStartConfigured()) return reply(ctx.msg, 'warn', "Starting the server from Discord isn't set up yet.");
+  const admin = isAdmin(ctx.member);
+  if (!admin && !(await linkOf(ctx.member.id))) return reply(ctx.msg, 'bad', 'Link your Minecraft account first (`/link` in game), then you can start the server from here.');
+  if (await mcServerState().catch(() => null)) return reply(ctx.msg, 'ok', 'The server is already online. Join at **frost.nodecraft.gg**.');
+  if (starting) return reply(ctx.msg, 'frost', 'Already starting it, hang on.');
+  const wait = lastStart + START_COOLDOWN_MS - Date.now();
+  if (!admin && wait > 0) return reply(ctx.msg, 'warn', `Someone just tried to start it. Try again in ${Math.ceil(wait / 1000)}s.`);
+
+  lastStart = Date.now();
+  const note = await reply(ctx.msg, 'frost', '⏳ Pressing start on Nodecraft…');
+  const edit = (color, text) => note.edit({ embeds: [embed(color, text)] }).catch(() => {});
+  starting = (async () => {
+    const res = await pressStart();
+    modlog(ctx.guild, embed('info', `▶️ ${ctx.member} ran \`mc start\`: ${res.error ? `failed (${res.error})` : res.started ? 'started' : res.reason}`)).catch(() => {});
+    if (res.error) return edit('bad', `Couldn't start the server: ${res.error}.`);
+    if (!res.started && res.reason !== 'already running') return edit('bad', `Nodecraft didn't start it: ${res.reason}.`);
+    await edit('frost', `⏳ The server is ${res.started ? 'starting' : 'already starting'}. This takes a minute or two; I'll say when it's up.`);
+    const up = await waitForOnline();
+    return up
+      ? edit('ok', '✅ The server is online! Join at **frost.nodecraft.gg**.')
+      : edit('warn', "The server still isn't online after 6 minutes. Check `mc status`, or ask an admin to look at the Nodecraft panel.");
+  })().finally(() => { starting = null; });
+  return starting;
+}
+
 /** `mc news [text | clear [id]]`: the boss bar news in game (Frostonia plugin). */
 async function news(ctx) {
   const raw = ctx.msg.content.trim().slice(ctx.prefix.length).trim().replace(/^\S+\s+\S+/, '').trim();
@@ -192,7 +228,7 @@ export default [
     aliases: ['matchbox'],
     perm: null, // linking is for everyone; admin subcommands check inside
     desc: 'Matchbox (Minecraft): link your player, gamemaster voice channel, game control',
-    usage: 'mc <link|unlink|run|news|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
+    usage: 'mc <link|unlink|start|run|news|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
     run,
   },
 ];

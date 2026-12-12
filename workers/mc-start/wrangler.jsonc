@@ -1,0 +1,12 @@
+{
+  // Starts the Frostonia Minecraft server (Nodecraft) for FrostBot's `frst mc start`.
+  // It opens the server's Nodecraft share page in Cloudflare Browser Rendering and presses
+  // "Start Server", like a person would. Secrets (wrangler secret put): SHARE_URL, BOT_SECRET.
+  "name": "frostbot-mc-start",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "browser": { "binding": "BROWSER" },
+  "workers_dev": true,
+  "observability": { "enabled": true }
+}
