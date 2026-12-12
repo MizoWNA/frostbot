@@ -28,6 +28,7 @@ export const DEFAULTS = {
   rolepersist: 'off',         // give saved roles back when someone rejoins
   mc_chat_channel: null,      // Minecraft chat bridge channel, #dcmc (set with `frst mc chat #channel`)
   mc_channel: null,           // Matchbox gamemaster voice channel (set with `frst mc here`)
+  mc_playtime_roles: null,    // "10:roleId,50:roleId": roles for hours played (set with `frst mc playroles`)
 };
 
 export const SETTING_HELP = {

@@ -198,6 +198,57 @@ create table if not exists frostbot.mc_news (
   cleared_at timestamptz
 );
 
+-- Minecraft stats per player, kept current by the Frostonia plugin (on join/quit, every few
+-- minutes for online players, and a full sweep at startup). For `frst mc profile` and the
+-- playtime roles. play_ticks: 20 per second.
+create table if not exists frostbot.mc_stats (
+  mc_uuid      text primary key,
+  mc_name      text,
+  skin         text,          -- skin texture id (face picture), null = by name
+  play_ticks   bigint not null default 0,
+  deaths       integer not null default 0,
+  player_kills integer not null default 0,
+  mob_kills    integer not null default 0,
+  last_seen    timestamptz,
+  updated_at   timestamptz not null default now()
+);
+
+-- Frost leaderboard: how many messages each member sent per day (UTC), in Discord and in
+-- Minecraft chat (by their linked account). Counts only, never message content.
+create table if not exists frostbot.msg_counts (
+  discord_id text not null,
+  day        date not null,
+  discord    integer not null default 0,
+  mc         integer not null default 0,
+  primary key (discord_id, day)
+);
+create index if not exists msg_counts_day_idx on frostbot.msg_counts (day);
+-- Backfill of msg_counts from old messages (before live counting started, setting
+-- msgcount_since): per channel, how far back it has counted. Resumable.
+create table if not exists frostbot.msg_backfill (
+  channel_id text primary key,
+  name       text,
+  before_id  text,            -- next page starts before this message id
+  counted    integer not null default 0,
+  done       boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+-- Discord bans → Minecraft bans. The bot queues a row when a linked member is banned or
+-- unbanned; the plugin applies it (ban by UUID, kick if online) and sets done_at. Rows wait
+-- while the server is down. The UUID is stored here because leaving Discord unlinks them.
+create table if not exists frostbot.mc_bans (
+  id         bigserial primary key,
+  action     text not null check (action in ('ban', 'unban')),
+  mc_uuid    text not null,
+  mc_name    text,
+  discord_id text not null,
+  reason     text,
+  created_at timestamptz not null default now(),
+  done_at    timestamptz
+);
+create index if not exists mc_bans_pending_idx on frostbot.mc_bans (id) where done_at is null;
+
 -- ===================== Frostonia chat bridge (replaces DiscordSRV) =====================
 -- The Frostonia plugin (same server, same restricted login) and the bot relay #dcmc <-> game chat.
 
@@ -251,6 +302,9 @@ create trigger mc_inbox_notify after insert on frostbot.mc_inbox
 drop trigger if exists mc_console_notify on frostbot.mc_console;
 create trigger mc_console_notify after insert on frostbot.mc_console
   for each row execute function frostbot.mc_bridge_notify('mc_console');
+drop trigger if exists mc_bans_notify on frostbot.mc_bans;
+create trigger mc_bans_notify after insert on frostbot.mc_bans
+  for each row execute function frostbot.mc_bridge_notify('mc_bans');
 drop trigger if exists mc_news_notify on frostbot.mc_news;
 create trigger mc_news_notify after insert or update on frostbot.mc_news
   for each row execute function frostbot.mc_bridge_notify('mc_news');
@@ -281,5 +335,7 @@ do $$ begin
     grant select, update on frostbot.mc_inbox to matchbox_plugin;
     grant select, insert, update on frostbot.mc_server to matchbox_plugin;
     grant select on frostbot.mc_news to matchbox_plugin;
+    grant select, insert, update on frostbot.mc_stats to matchbox_plugin;
+    grant select, update (done_at) on frostbot.mc_bans to matchbox_plugin;
   end if;
 end $$;

@@ -15,6 +15,7 @@ import { resumeHistoryIfNeeded, haltHistoryForShutdown } from './features/histor
 import { onStickyChannelMessage } from './features/sticky.js';
 import { initMatchbox, onVoiceState, unlink } from './features/matchbox.js';
 import { initMcChat, onMcChatMessage } from './features/mcchat.js';
+import { initFrostboard, countDiscordMessage, queueMcBan, queueMcUnban, flushMessageCounts } from './features/frostboard.js';
 
 if (!TOKEN) throw new Error('DISCORD_TOKEN is not set (see .env.example)');
 if (!MAIN_GUILD_ID) throw new Error('MAIN_GUILD_ID is not set (see .env.example)');
@@ -70,6 +71,7 @@ client.once(Events.ClientReady, async () => {
   await refreshBoard(main).catch(() => {});
   await initMatchbox(client).catch((e) => console.error('[matchbox] init failed:', e.message));
   await initMcChat(client).catch((e) => console.error('[mcchat] init failed:', e.message));
+  initFrostboard(client);
 
   // Forget old main↔mirror message links (they only exist so edits/deletes can sync).
   const prune = () =>
@@ -87,6 +89,7 @@ client.on(Events.MessageCreate, (msg) => {
   mirror.onMessage(msg);
   onStickyChannelMessage(msg);
   onMcChatMessage(msg).catch((e) => console.error('[mcchat]', e.message));
+  countDiscordMessage(msg);
 });
 client.on(Events.MessageUpdate, (o, n) => mirror.onEdit(o, n));
 client.on(Events.MessageDelete, (m) => mirror.onDelete(m));
@@ -115,8 +118,29 @@ client.on(Events.GuildRoleUpdate, (o, n) => {
 // Frostonia plugin locks that player again until they rejoin and relink.
 client.on(Events.GuildMemberRemove, async (member) => {
   if (!isMain(member.guild)) return;
+  // A ban also fires this. Give the ban event a moment, and queue the Minecraft ban here too
+  // in case this runs first: once unlinked, the ban can't find their Minecraft account.
+  await new Promise((r) => setTimeout(r, 2000));
+  const ban = await member.guild.bans.fetch({ user: member.id, force: true }).catch(() => null);
+  if (ban) await queueMcBan(member.id, ban.reason).catch((e) => console.error('[mc ban]', e.message));
   const name = await unlink(member.id).catch((e) => (console.error('[mc unlink]', e.message), null));
   if (name) console.log(`[matchbox] ${member.user?.tag ?? member.id} left; unlinked Minecraft player ${name}`);
+});
+
+// Discord ban → Minecraft ban of their linked account (and unban → unban).
+client.on(Events.GuildBanAdd, async (ban) => {
+  if (!isMain(ban.guild)) return;
+  const name = await queueMcBan(ban.user.id, ban.reason).catch((e) => (console.error('[mc ban]', e.message), null));
+  if (name) {
+    console.log(`[mc ban] ${ban.user.tag} banned on Discord; banning Minecraft player ${name}`);
+    modlog(ban.guild, embed('warn', `⛔ ${ban.user} was banned, so their Minecraft account **${name}** is banned too.`)).catch(() => {});
+  }
+});
+
+client.on(Events.GuildBanRemove, async (ban) => {
+  if (!isMain(ban.guild)) return;
+  const name = await queueMcUnban(ban.user.id).catch((e) => (console.error('[mc unban]', e.message), null));
+  if (name) modlog(ban.guild, embed('info', `✅ ${ban.user} was unbanned, so their Minecraft account **${name}** is unbanned too.`)).catch(() => {});
 });
 
 client.on(Events.GuildMemberAdd, async (member) => {
@@ -146,6 +170,7 @@ process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
 async function shutdown(sig) {
   console.log(`[exit] ${sig}, shutting down`);
   haltHistoryForShutdown();
+  await flushMessageCounts().catch(() => {});
   await client.destroy().catch(() => {});
   await releaseLock();
   await sql.end({ timeout: 5 }).catch(() => {});

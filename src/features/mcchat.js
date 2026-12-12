@@ -10,6 +10,7 @@ import { EmbedBuilder } from 'discord.js';
 import { sql } from '../db.js';
 import { MAIN_GUILD_ID, PREFIX } from '../config.js';
 import { getSetting } from '../settings.js';
+import { countMcChat } from './frostboard.js';
 
 const HOOK_NAME = 'Frostonia';
 const STALE_SECONDS = 45; // mc_server older than this = server offline
@@ -90,6 +91,7 @@ function drain() {
       for (const e of rows) {
         const fresh = Date.now() - e.created_at.getTime() < MAX_AGE_MINUTES * 60_000;
         if (fresh) await post(e).catch((err) => console.error(`[mcchat] post #${e.id}:`, err.message));
+        if (e.kind === 'chat') await countMcChat(e.mc_uuid).catch(() => {});
         await sql`update frostbot.mc_events set posted_at = now() where id = ${e.id}`;
       }
     }

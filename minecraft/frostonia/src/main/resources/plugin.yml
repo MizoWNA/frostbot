@@ -2,7 +2,7 @@ name: Frostonia
 version: '${version}'
 main: net.frostonia.bridge.Frostonia
 api-version: '1.21.11'
-authors: [ Moataz ]
+authors: [ Avery ]
 description: Frostonia's Minecraft <-> Discord chat bridge (talks to FrostBot through its database)
 softdepend: [ Matchbox ]
 libraries:
@@ -21,6 +21,21 @@ commands:
   home:
     description: Teleport to your home (has a cooldown)
     usage: /home
+  setspawn:
+    description: Make the block you're standing on the world spawn
+    usage: /setspawn
+    permission: frostonia.spawn.admin
+  spawn:
+    description: Teleport to spawn (has a cooldown)
+    usage: /spawn
+  spawnprotect:
+    description: Show or change how far around spawn blocks are protected
+    usage: /spawnprotect [radius|off|damage on|off]
+    permission: frostonia.spawn.admin
+  spawncooldown:
+    description: Show or change the /spawn cooldown, or reset a player's
+    usage: /spawncooldown [time|off|reset <player>]
+    permission: frostonia.spawn.admin
   news:
     description: Show the server news again, or hide it with /news hide
     usage: /news [hide]
@@ -35,4 +50,13 @@ permissions:
     default: false
   frostonia.home.admin:
     description: Change the /home cooldown and reset players' cooldowns
+    default: op
+  frostonia.spawn.admin:
+    description: Set the spawn, change the /spawn cooldown and reset players' cooldowns
+    default: op
+  frostonia.spawn.nocooldown:
+    description: Use /spawn without waiting for the cooldown (nobody by default, not even ops)
+    default: false
+  frostonia.spawn.build:
+    description: Build, break and use buckets inside spawn protection
     default: op

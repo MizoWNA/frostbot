@@ -5,6 +5,7 @@ import { setSetting } from '../settings.js';
 import { chatChannelId, mcServerState } from '../features/mcchat.js';
 import { isAdmin } from '../perms.js';
 import { mcStartConfigured, pressStart, waitForOnline } from '../features/mcstart.js';
+import { profileCmd, playrolesCmd } from './frost.js';
 import {
   claimChannel, releaseChannel, gameChannelId, currentGame, releaseAll,
   redeemLinkCode, unlink, listLinks, runServerCommand, linkOf, runConsoleCommand,
@@ -20,9 +21,10 @@ const stripColors = (s) => s.replace(/§./g, '');
 const USAGE = [
   '`mc link <code>` link your Minecraft player (get the code with `/link` in game)',
   '`mc unlink` · `mc status` · `mc start` wake the server up (linked players)',
+  '`mc profile [@member|player]` playtime, deaths, kills, last seen · `lb` the Frost leaderboard',
   '**Admins:** `mc run <command>` server console command (your linked Minecraft account must be op)',
   '`mc news <text>` news bar at the top of everyone\'s screen in game (Discord timestamps count down) · `mc news` list · `mc news clear [id]`',
-  '`mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
+  '`mc playroles` roles for hours played · `mc here` (from a voice channel: becomes the Matchbox channel) · `mc leave`',
   '`mc create <name> [map]` · `mc start|stop|skip <name>` · `mc forcestart <name>` (too few players, testing)',
   '`mc map` list maps · `mc map <lobby> <map>` change a lobby\'s map',
   '`mc timer` show timers · `mc timer <play|meeting|first-meeting|swap|blind> <time>` e.g. `mc timer play 5m`',
@@ -44,6 +46,8 @@ async function run(ctx) {
   }
   if (sub === 'run') return runConsole(ctx);
   if (sub === 'start') return startServer(ctx);
+  if (sub === 'profile' || sub === 'p' || sub === 'stats') return profileCmd(ctx);
+  if (sub === 'playroles') return playrolesCmd(ctx);
   if (sub === 'unlink') {
     const name = await unlink(ctx.member.id);
     return reply(ctx.msg, name ? 'ok' : 'warn', name ? `Unlinked from **${name}**. You can't play on the server until you link again.` : "You weren't linked.");
@@ -228,7 +232,7 @@ export default [
     aliases: ['matchbox'],
     perm: null, // linking is for everyone; admin subcommands check inside
     desc: 'Matchbox (Minecraft): link your player, gamemaster voice channel, game control',
-    usage: 'mc <link|unlink|start|run|news|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
+    usage: 'mc <link|unlink|profile|start|run|news|playroles|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
     run,
   },
 ];

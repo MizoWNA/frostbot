@@ -31,6 +31,7 @@ import java.util.function.Consumer;
  *   <li>{@code frostbot.mc_links}: the linked UUIDs, re-read whenever a link changes (NOTIFY
  *       {@code mc_links}) and handed to {@code onLinks}, so a new link frees the player at once.</li>
  *   <li>{@code frostbot.mc_news}: current announcements, re-read on NOTIFY {@code mc_news}.</li>
+ *   <li>{@code frostbot.mc_bans}: Discord bans/unbans to apply here, on NOTIFY {@code mc_bans}.</li>
  * </ul>
  * Lost connections retry with backoff and keep queued writes, so a database hiccup only delays
  * messages. Login: the same restricted {@code matchbox_plugin} role as Matchbox
@@ -52,6 +53,9 @@ final class Bridge {
     /** {@code frst mc news}: an announcement for the boss bar. Times in epoch ms (expires 0 = never). */
     record News(long id, String text, long createdAt, long expiresAt) {}
 
+    /** A Discord ban/unban to mirror in Minecraft ({@code frostbot.mc_bans}). */
+    record BanRequest(long id, String action, String mcUuid, String mcName, String reason) {}
+
     /** Checks and runs a console request; called on the bridge thread, may block (≤ ~10 s). */
     interface Console {
         ConsoleResult run(ConsoleRequest request);
@@ -69,12 +73,13 @@ final class Bridge {
     private final Consumer<Set<String>> onLinks;
     private final Console console;
     private final Consumer<List<News>> onNews;
+    private final Consumer<List<BanRequest>> onBans;
     private final BlockingQueue<Task> writes = new LinkedBlockingQueue<>();
     private volatile boolean running;
     private Thread worker;
 
     private Bridge(Plugin plugin, Properties config, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console,
-                   Consumer<List<News>> onNews) {
+                   Consumer<List<News>> onNews, Consumer<List<BanRequest>> onBans) {
         this.plugin = plugin;
         this.config = config;
         // chat-bridge=false: links only, never claim Discord messages meant for the real server.
@@ -82,6 +87,7 @@ final class Bridge {
         this.onLinks = onLinks;
         this.console = chatBridge(config) ? console : null; // a test server never runs real commands
         this.onNews = onNews;
+        this.onBans = chatBridge(config) ? onBans : null; // a test server doesn't apply real bans
     }
 
     /**
@@ -89,7 +95,7 @@ final class Bridge {
      * so a server that already has Matchbox set up needs nothing new. Null = bridge off.
      */
     static Bridge load(Plugin plugin, Consumer<List<Inbox>> onInbox, Consumer<Set<String>> onLinks, Console console,
-                       Consumer<List<News>> onNews) {
+                       Consumer<List<News>> onNews, Consumer<List<BanRequest>> onBans) {
         File own = new File(plugin.getDataFolder(), "bridge.properties");
         File matchbox = new File(plugin.getDataFolder().getParentFile(), "Matchbox/bridge.properties");
         File file = own.isFile() ? own : matchbox;
@@ -111,7 +117,7 @@ final class Bridge {
             }
         }
         plugin.getLogger().info("Using database login from " + file.getPath());
-        return new Bridge(plugin, props, onInbox, onLinks, console, onNews);
+        return new Bridge(plugin, props, onInbox, onLinks, console, onNews, onBans);
     }
 
     static boolean chatBridge(Properties config) {
@@ -182,6 +188,7 @@ final class Bridge {
                     if (console != null) readConsole(connection);
                     readLinks(connection);
                     readNews(connection);
+                    if (onBans != null) readBans(connection);
                 }
                 drainWrites(connection);
                 if (!running) break;
@@ -190,10 +197,12 @@ final class Bridge {
                 boolean links = ++linkTicks >= 240;
                 boolean consoleDue = inbox;
                 boolean news = links;
+                boolean bans = links;
                 if (notes != null) {
                     for (var n : notes) {
                         if ("mc_links".equals(n.getName())) links = true;
                         else if ("mc_news".equals(n.getName())) news = true;
+                        else if ("mc_bans".equals(n.getName())) bans = true;
                         else if ("mc_console".equals(n.getName())) consoleDue = true;
                         else inbox = true;
                     }
@@ -208,6 +217,7 @@ final class Bridge {
                     readLinks(connection);
                 }
                 if (news) readNews(connection);
+                if (bans && onBans != null) readBans(connection);
             } catch (SQLException e) {
                 closeQuietly(connection);
                 connection = null;
@@ -238,6 +248,7 @@ final class Bridge {
             if (console != null) st.execute("LISTEN mc_console");
             st.execute("LISTEN mc_links");
             st.execute("LISTEN mc_news");
+            if (onBans != null) st.execute("LISTEN mc_bans");
         }
         return c;
     }
@@ -321,6 +332,26 @@ final class Bridge {
             while (rs.next()) news.add(new News(rs.getLong("id"), rs.getString("text"), rs.getLong("created"), rs.getLong("expires")));
         }
         onNews.accept(news);
+    }
+
+    /** Pending bans; the plugin applies them and marks them done with {@link #banDone}. */
+    private void readBans(Connection c) throws SQLException {
+        List<BanRequest> pending = new ArrayList<>();
+        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(
+            "select id, action, mc_uuid, mc_name, reason from frostbot.mc_bans where done_at is null order by id")) {
+            while (rs.next()) pending.add(new BanRequest(rs.getLong("id"), rs.getString("action"), rs.getString("mc_uuid"),
+                rs.getString("mc_name"), rs.getString("reason")));
+        }
+        if (!pending.isEmpty()) onBans.accept(pending);
+    }
+
+    void banDone(long id) {
+        submit(c -> {
+            try (PreparedStatement ps = c.prepareStatement("update frostbot.mc_bans set done_at = now() where id = ? and done_at is null")) {
+                ps.setLong(1, id);
+                ps.executeUpdate();
+            }
+        });
     }
 
     private static boolean isConnectionProblem(SQLException e) {

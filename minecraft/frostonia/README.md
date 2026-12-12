@@ -29,19 +29,37 @@ database login as Matchbox, so no bot token goes on the server.
   linked account is op on this server (checked against the server's ops list each time, so `/deop`
   takes it away at once). The output comes back in Discord; every attempt is logged in the
   server console and the bot's mod log. A test server with `chat-bridge=false` never runs them.
+- `/setspawn` (admins, `frostonia.spawn.admin`) makes the exact block you're standing on the world
+  spawn, facing where you face, and sets the respawn radius to 0 so new players and deaths without a
+  bed land exactly there. `/spawn` teleports there with a cooldown, 10 minutes by default;
+  `/spawncooldown 5m` (or `1h`, `off`) changes it, `/spawncooldown reset <player>` clears one
+  player's. Settings are in `plugins/Frostonia/config.yml` (`spawn-cooldown-seconds`, `spawn.*`).
+- **Spawn protection:** within 200 blocks of the `/setspawn` point (flat distance, any height)
+  blocks can't be broken, placed, burned or blown up; buckets, fire, farmland trampling, item frames
+  and paintings are covered, and pistons, lava and water from outside can't reach in. Explosions
+  still happen, they just leave spawn's blocks alone. Ops (`frostonia.spawn.build`) can build;
+  chests, doors and buttons still work for everyone. `/spawnprotect 150` changes the radius,
+  `/spawnprotect off` turns it off (`spawn-protection-radius` in config.yml). Players inside can't
+  be hurt by anything except the void or `/kill`, and can't attack players outside;
+  `/spawnprotect damage off` turns that part off (`spawn-protection-damage`).
 - **News bar:** `frst mc news <text>` (Discord admins) puts a boss bar at the top of everyone's
   screen. Discord timestamps (`<t:1797112800:R>`) count down live and the bar fills up as the
   time gets closer; it goes away an hour after the countdown, or with `frst mc news clear [id]`.
   `frst mc news` lists what's up. Players see a hint on join; `/news hide` hides the current news
   (anything newer still shows) and `/news` brings it back. Up to 3 bars at once, none during
   Matchbox games.
+- **Stats for Discord:** playtime, deaths, kills and last seen go to the bot (everyone at startup,
+  online players every 5 minutes, and on join/quit) for `frst mc profile`, `frst lb playtime` and
+  the playtime roles.
+- **Ban sync:** banning someone on Discord bans their linked Minecraft account here (kicked if
+  online); unbanning on Discord lifts it. Bans queued while the server is down apply when it starts.
 - Players in a Matchbox game are left out both ways, so game chat can't leak.
 - Players hidden by a vanish plugin aren't announced.
 
 ## Install (on the SMP server)
 
 1. Stop the server.
-2. Put `build/libs/Frostonia-1.3.0.jar (replace any older Frostonia jar)` in `plugins/`.
+2. Put `build/libs/Frostonia.jar (replace any older Frostonia jar)` in `plugins/`.
 3. Remove `DiscordSRV-*.jar` from `plugins/`. Keep the `plugins/DiscordSRV/` folder as a backup.
 4. Start the server. The log should say `Connected to FrostBot; the Discord chat bridge is on.`
    It reuses `plugins/Matchbox/bridge.properties`. If Matchbox isn't installed, copy that file to

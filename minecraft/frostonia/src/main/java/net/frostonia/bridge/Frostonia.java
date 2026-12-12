@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit;
  * Chat, joins/leaves, deaths and advancements go to Discord; Discord messages show in game;
  * {@code /link} links your account (the same link Matchbox uses), {@code /discord} the invite.
  * Unlinked players are locked until they link (see {@link LinkGate}). {@code /sethome} and
- * {@code /home} with a cooldown live in {@link Homes}; {@code frst mc news} boss bars in {@link News}.
+ * {@code /home} with a cooldown live in {@link Homes}, {@code /setspawn} and {@code /spawn} in {@link Spawn}; {@code frst mc news} boss bars in {@link News}.
  * Players in a Matchbox game are left out both ways (no chat leaks from or into a game).
  */
 public final class Frostonia extends JavaPlugin implements Listener {
@@ -63,7 +63,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
         // chat-bridge=false (e.g. a test server on the same database): only /link and the link
         // check run; no chat, notices, player list or Discord messages, so the real server's
         // #dcmc isn't touched.
-        bridge = Bridge.load(this, this::showInbox, uuids -> gate.update(uuids), this::runConsole, list -> news.update(list));
+        bridge = Bridge.load(this, this::showInbox, uuids -> gate.update(uuids), this::runConsole, list -> news.update(list), this::applyBans);
         chatBridge = bridge != null && bridge.chatBridge();
         // Always registered: with the bridge off it only releases players locked earlier.
         boolean requireLink = bridge != null && !"false".equalsIgnoreCase(bridge.property("require-link", "true").trim());
@@ -72,6 +72,11 @@ public final class Frostonia extends JavaPlugin implements Listener {
         matchbox = getServer().getPluginManager().isPluginEnabled("Matchbox");
         Homes homes = new Homes(this);
         for (String name : List.of("sethome", "home", "homecooldown")) getCommand(name).setExecutor(homes);
+        Spawn spawn = new Spawn(this);
+        for (String name : List.of("setspawn", "spawn", "spawncooldown")) getCommand(name).setExecutor(spawn);
+        SpawnProtection protection = new SpawnProtection(this, spawn);
+        getServer().getPluginManager().registerEvents(protection, this);
+        getCommand("spawnprotect").setExecutor(protection);
         news = new News(this);
         getServer().getPluginManager().registerEvents(news, this);
         getCommand("news").setExecutor(news);
@@ -91,6 +96,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
             }
         });
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getPluginManager().registerEvents(new Stats(this, bridge), this);
         Bukkit.getScheduler().runTaskTimer(this, this::publishOnline, 20L, 15 * 20L);
     }
 
@@ -191,7 +197,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
      * The skin's texture id when it's a Mojang-hosted skin (also what SkinsRestorer sets), so the
      * Discord face matches what people see in game. Null = let the bot look it up by name.
      */
-    private static String skinId(Player p) {
+    static String skinId(Player p) {
         try {
             PlayerTextures textures = p.getPlayerProfile().getTextures();
             URL skin = textures.getSkin();
@@ -229,6 +235,36 @@ public final class Frostonia extends JavaPlugin implements Listener {
         Component line = tag.append(Component.text(m.author(), NamedTextColor.WHITE));
         if (m.replyTo() != null) line = line.append(Component.text(" (replying to " + m.replyTo() + ")", NamedTextColor.GRAY));
         return line.append(Component.text(" » ", NamedTextColor.DARK_GRAY)).append(Component.text(m.text(), NamedTextColor.WHITE));
+    }
+
+    // ---------------------------------------------------------------- Discord bans
+
+    /** Mirrors Discord bans/unbans (bridge thread → main thread), then marks them done. */
+    private void applyBans(List<Bridge.BanRequest> requests) {
+        Bukkit.getScheduler().runTask(this, () -> {
+            var bans = Bukkit.getBanList(org.bukkit.BanList.Type.PROFILE);
+            for (Bridge.BanRequest b : requests) {
+                UUID uuid;
+                try {
+                    uuid = UUID.fromString(b.mcUuid());
+                } catch (IllegalArgumentException e) {
+                    bridge.banDone(b.id());
+                    continue;
+                }
+                var profile = Bukkit.createProfile(uuid, b.mcName());
+                if ("ban".equals(b.action())) {
+                    String reason = "Banned from the Frostonia Discord" + (b.reason() == null || b.reason().isBlank() ? "" : ": " + b.reason());
+                    ((org.bukkit.ban.ProfileBanList) bans).addBan(profile, reason, (java.util.Date) null, "FrostBot");
+                    Player online = Bukkit.getPlayer(uuid);
+                    if (online != null) online.kick(Component.text(reason, NamedTextColor.RED));
+                    getLogger().info("Banned " + b.mcName() + " (banned on Discord)");
+                } else {
+                    ((org.bukkit.ban.ProfileBanList) bans).pardon(profile);
+                    getLogger().info("Unbanned " + b.mcName() + " (unbanned on Discord)");
+                }
+                bridge.banDone(b.id());
+            }
+        });
     }
 
     // ---------------------------------------------------------------- frst mc run

@@ -10,12 +10,14 @@ import warnings from './warnings.js';
 import admin from './admin.js';
 import info from './info.js';
 import matchbox from './matchbox.js';
+import frost from './frost.js';
 
 const GROUPS = [
   ['🔨 Moderation', moderation],
   ['⚠️ Warnings', warnings],
   ['📄 Info', info],
   ['🎮 Matchbox', matchbox],
+  ['❄️ Frost leaderboard', frost],
   ['🛡️ Protection, backups & settings', admin],
 ];
 
