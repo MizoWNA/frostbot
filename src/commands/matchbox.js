@@ -222,7 +222,7 @@ export default [
     name: 'mc',
     aliases: ['matchbox'],
     perm: null, // linking is for everyone; admin subcommands check inside
-    desc: 'Matchbox (Minecraft): link your player, gamemaster voice channel, game control',
+    desc: 'The Minecraft server: linking, profiles, news, console and Matchbox games',
     usage: 'mc <link|unlink|profile|start|run|news|playroles|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
     run,
   },

@@ -96,30 +96,31 @@ const EXAMPLES = {
 
 /** The `mc` subcommands, grouped, for its help card and the Minecraft help page. */
 export const MC_HELP = [
-  ['Everyone', [
-    ['mc link <code>', 'Link your Minecraft account (type `/link` in game for the code). You can only play once linked.'],
-    ['mc unlink', 'Unlink it (you can\'t play until you link again)'],
-    ['mc profile [@member | player]', 'Skin, playtime, deaths, kills, messages and last seen'],
-    ['mc status', 'Matchbox channel, running game, chat bridge and who\'s online'],
-    ['mc start', 'Wake the server up (linked players; only on hosts that sleep)'],
+  ['👥 Everyone', false, [
+    ['link <code>', 'Link your Minecraft account (get the code with /link in game)'],
+    ['unlink', 'Unlink your account'],
+    ['profile [@member|player]', 'Playtime, deaths, kills, messages, last seen'],
+    ['status', 'The server, chat bridge and who\'s online'],
+    ['start', 'Wake the server up (only on hosts that sleep)'],
   ]],
-  ['Admins: server', [
-    ['mc run <command>', 'Run a console command (your linked account must be op). Output comes back here.'],
-    ['mc news <text>', 'Boss bar news in game; Discord timestamps count down. `mc news` lists, `mc news clear [id]` removes.'],
-    ['mc playroles add <hours> @role', 'Roles for hours played; also `remove <hours>` and `sync`'],
-    ['mc chat #channel', 'The Minecraft ↔ Discord chat channel (`mc chat off` stops it)'],
-    ['mc links', 'Every linked player'],
+  ['🔒 Admins · server', true, [
+    ['run <command>', 'Console command (you must be op in game)'],
+    ['news <text>', 'Boss bar news in game · `news` lists · `news clear [id]`'],
+    ['playroles add <hours> @role', 'Roles for hours played · `remove` · `sync`'],
+    ['chat #channel', 'Set the chat bridge channel · `chat off`'],
+    ['links', 'Every linked player'],
   ]],
-  ['Admins: Matchbox games', [
-    ['mc here / mc leave', 'Use your voice channel for Matchbox (the bot controls mutes there)'],
-    ['mc create <name> [map]', 'New lobby; then `mc start|stop|skip <name>` (`forcestart` for testing)'],
-    ['mc map [<lobby> <map>]', 'List maps, or change a lobby\'s map'],
-    ['mc timer [<name> <time>]', 'Show or change timers, e.g. `mc timer play 5m`'],
-    ['mc unmute', 'Unmute everyone the bot muted'],
+  ['🎮 Admins · Matchbox games', true, [
+    ['here · leave', 'Use your voice channel for Matchbox'],
+    ['create <name> [map]', 'New lobby · `start|stop|skip <name>`'],
+    ['map [<lobby> <map>]', 'List maps or change a lobby\'s map'],
+    ['timer [<name> <time>]', 'Show or change timers'],
+    ['unmute', 'Unmute everyone the bot muted'],
   ]],
 ];
 
-const card = (prefix, usage, text) => `**\`${prefix} ${usage}\`**\n${text}`;
+/** One compact line: `usage` — what it does. */
+const line = (usage, text) => `\`${usage}\` — ${text}`;
 
 // ---------------------------------------------------------------- help pages
 
@@ -154,15 +155,16 @@ export function helpPages(ctx, groups, canUse) {
     const lines = [];
     for (const c of list) {
       if (c.name === 'mc') {
-        for (const [section, subs] of MC_HELP) {
-          if (section.startsWith('Admins') && !canUse(ctx, { perm: 'admin' })) continue;
-          lines.push(`__**${section}**__`, ...subs.map(([u, t]) => card(p, u, t)));
+        for (const [section, admin, subs] of MC_HELP) {
+          if (admin && !canUse(ctx, { perm: 'admin' })) continue;
+          lines.push('', `**${section}**`, ...subs.map(([u, t]) => line(`mc ${u}`, t)));
         }
+        lines.push('');
       } else {
-        lines.push(card(p, c.usage, `${c.desc} · *${whoBadge(c.perm)}*`));
+        lines.push(line(c.usage, c.perm ? `${c.desc} · 🔒 *${whoBadge(c.perm)}*` : c.desc));
       }
     }
-    e.setDescription(`${info.blurb}\n\n${lines.join('\n')}`.slice(0, 4096));
+    e.setDescription(`-# ${info.blurb} Every command starts with \`${p}\`.\n${lines.join('\n').replace(/\n{3,}/g, '\n\n')}`.trim().slice(0, 4096));
     pages.push(e);
     menu.push({ label: title.replace(/^\S+\s/, ''), emoji: info.emoji, description: info.blurb });
   }
@@ -175,21 +177,23 @@ export function commandCard(ctx, c, permLabel) {
   const e = new EmbedBuilder()
     .setColor(COLORS.frost)
     .setAuthor({ name: 'FrostBot help', iconURL: ctx.client.user.displayAvatarURL() })
-    .setTitle(`${p} ${c.name}`)
-    .setDescription(c.desc ?? '');
+    .setTitle(`${p} ${c.name}`);
   if (c.name === 'mc') {
-    for (const [section, subs] of MC_HELP) {
-      e.addFields({ name: section, value: subs.map(([u, t]) => `\`${p} ${u}\`\n${t}`).join('\n').slice(0, 1024) });
+    e.setDescription(`${c.desc ?? ''}\n-# Type \`${p} mc\` and then one of these.`);
+    for (const [section, , subs] of MC_HELP) {
+      e.addFields({ name: section, value: subs.map(([u, t]) => line(u, t)).join('\n').slice(0, 1024) });
     }
+    e.addFields({ name: 'Also works as', value: (c.aliases ?? []).map((a) => `\`${p} ${a}\``).join(', ') || '—' });
   } else {
+    e.setDescription(c.desc ?? '');
     e.addFields({ name: 'Usage', value: `\`${p} ${c.usage}\`` });
     if (EXAMPLES[c.name]) e.addFields({ name: 'Examples', value: EXAMPLES[c.name].map((x) => `\`${p} ${x}\``).join('\n') });
+    e.addFields(
+      { name: 'Who can use it', value: c.perm ? permLabel(c.perm, ctx.guild) : 'Everyone', inline: true },
+      ...(c.aliases?.length ? [{ name: 'Also works as', value: c.aliases.map((a) => `\`${p} ${a}\``).join(', '), inline: true }] : []),
+    );
   }
-  e.addFields(
-    { name: 'Who can use it', value: c.perm ? permLabel(c.perm, ctx.guild) : 'Everyone', inline: true },
-    ...(c.aliases?.length ? [{ name: 'Also works as', value: c.aliases.map((a) => `\`${p} ${a}\``).join(', '), inline: true }] : []),
-  );
-  e.setFooter({ text: '<required> [optional] · @user can also be a user id' });
+  e.setFooter({ text: '<required>  [optional]  ·  @user can also be a user id' });
   return e;
 }
 
