@@ -23,7 +23,7 @@ export default [
   // ---------------- settings ----------------
   {
     name: 'set',
-    perm: P.Administrator,
+    perm: 'admin',
     usage: 'set <setting> <value>',
     desc: 'Change a setting (see `config`)',
     async run(ctx) {
@@ -64,7 +64,7 @@ export default [
   {
     name: 'config',
     aliases: ['settings'],
-    perm: P.Administrator,
+    perm: 'admin',
     usage: 'config',
     desc: 'Show all settings',
     async run(ctx) {
