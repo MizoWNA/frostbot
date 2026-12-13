@@ -1,6 +1,6 @@
 #!/bin/sh
 # Ship an update: syntax-check, commit everything, push to GitHub, then restart the hosted bot
-# (its panel pulls the latest code from GitHub on every start).
+# (Bot-Hosting pulls the latest main on every restart).
 #   npm run ship -- "what changed"
 set -e
 cd "$(dirname "$0")/.."
@@ -15,11 +15,15 @@ fi
 git push -q
 echo "pushed $(git rev-parse --short HEAD) to GitHub"
 
-if [ -n "$PANEL_API_KEY" ] && [ -n "$PANEL_SERVER_ID" ]; then
-  curl -fsS -X POST "${PANEL_URL:-https://control.bot-hosting.net}/api/client/servers/$PANEL_SERVER_ID/power" \
+# Bot-Hosting auto-pulls main on every restart, so a restart through their API deploys the push.
+if [ -n "$PANEL_API_KEY" ] && [ -n "$PANEL_DEPLOYMENT_ID" ]; then
+  if curl -fsS -m 120 -o /dev/null -X POST "${PANEL_URL:-https://bot-hosting.net/api/v1}/deployments/$PANEL_DEPLOYMENT_ID/power" \
     -H "Authorization: Bearer $PANEL_API_KEY" -H "Content-Type: application/json" -H "Accept: application/json" \
-    -d '{"signal":"restart"}'
-  echo "hosted bot restarting, it pulls the update on start"
+    -d '{"action":"restart"}'; then
+    echo "hosted bot restarted on the new code"
+  else
+    echo "restart request failed: restart the bot in the panel to load the update"
+  fi
 else
-  echo "PANEL_API_KEY / PANEL_SERVER_ID not set in .env: restart the bot in the panel to load the update"
+  echo "PANEL_API_KEY / PANEL_DEPLOYMENT_ID not set in .env: restart the bot in the panel to load the update"
 fi
