@@ -159,12 +159,12 @@ export default [
     name: 'slowmode',
     aliases: ['slow'],
     perm: P.ManageChannels,
-    usage: 'slowmode <5s|1m|off> [#channel]',
+    usage: 'slowmode <5s|1m|off|0> [#channel]',
     desc: 'Set channel slowmode (max 6h)',
     async run(ctx) {
       const ch = resolveChannel(ctx.guild, ctx.args[1]) ?? ctx.msg.channel;
       const raw = ctx.args[0]?.toLowerCase();
-      const secs = raw === 'off' || raw === '0' ? 0 : Math.floor((parseDuration(raw) ?? -1000) / 1000);
+      const secs = ['off', 'none', 'reset'].includes(raw) || /^0+\s*[wdhms]?$/.test(raw ?? '') ? 0 : Math.floor((parseDuration(raw) ?? -1000) / 1000);
       if (secs < 0 || secs > 21600) return reply(ctx.msg, 'bad', `Usage: \`${ctx.usage}\``);
       await ch.setRateLimitPerUser(secs, ctx.member.user.tag);
       await reply(ctx.msg, 'ok', secs ? `🐢 Slowmode in ${ch} set to **${fmtDuration(secs * 1000)}**.` : `Slowmode off in ${ch}.`);

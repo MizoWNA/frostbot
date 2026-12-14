@@ -2,7 +2,7 @@
 // channel in the sister (mirror) server via a webhook that uses the author's
 // name + avatar. After a nuke, restore.js replays the mirror back into the main server.
 
-import { ChannelType, WebhookClient, PermissionFlagsBits as P } from 'discord.js';
+import { AuditLogEvent, ChannelType, WebhookClient, PermissionFlagsBits as P } from 'discord.js';
 import { sql } from '../db.js';
 import { MAIN_GUILD_ID, MIRROR_GUILD_ID } from '../config.js';
 import { getBool, getSetting, setSetting } from '../settings.js';
@@ -21,6 +21,7 @@ export const MESSAGE_TYPES = new Set([
 // mirror_channels + restore webhooks are small → kept in memory, written through to Postgres.
 const chans = new Map(); // main_channel_id → { main_channel_id, mirror_channel_id, webhook_id, webhook_token }
 const restoreHooks = new Set();
+const skip = new Set(); // main channel ids that are temporary (tickets, temp voice): never mirrored
 
 async function putChan(mainId, mirrorId, hookId, hookToken) {
   const row = { main_channel_id: mainId, mirror_channel_id: mirrorId, webhook_id: hookId, webhook_token: hookToken };
@@ -67,6 +68,89 @@ export async function initMirror(c) {
   for (const r of await sql`select * from frostbot.mirror_channels`) chans.set(r.main_channel_id, r);
   await loadRoleMap();
   for (const r of await sql`select webhook_id from frostbot.restore_webhooks`) restoreHooks.add(r.webhook_id);
+  for (const r of await sql`select main_channel_id from frostbot.mirror_skip`) skip.add(r.main_channel_id);
+}
+
+// ---------- temporary channels (tickets, temp voice) ----------
+
+/** Ticket bots' channel names: ticket-0108, closed-0108, transcript-…, ticket_steve. */
+export const TICKET_NAME = /^(ticket|closed|transcript)[-_]/i;
+
+/** Who created a channel, from the audit log (null if unknown / no access). */
+async function creatorOf(guild, channelId) {
+  const logs = await guild.fetchAuditLogs({ type: AuditLogEvent.ChannelCreate, limit: 50 }).catch(() => null);
+  return logs?.entries.find((e) => e.targetId === channelId)?.executor ?? null;
+}
+
+/**
+ * A channel is temporary if a ticket bot named it, or another bot (not us: restores recreate
+ * channels) created it, like Ticket Tool tickets and Astro's temp voice channels.
+ */
+export async function isTemporary(channel) {
+  if (skip.has(channel.id)) return true;
+  if (TICKET_NAME.test(channel.name)) return true;
+  const by = await creatorOf(channel.guild, channel.id);
+  return Boolean(by?.bot && by.id !== client.user.id);
+}
+
+export const isSkipped = (channelId) => skip.has(channelId);
+
+export async function markTemporary(channel, reason) {
+  skip.add(channel.id);
+  await sql`insert into frostbot.mirror_skip (main_channel_id, reason) values (${channel.id}, ${reason}) on conflict do nothing`;
+}
+
+/** Deletes a mirror copy and its row (only used for temporary channels). */
+async function dropMirror(mainId, why) {
+  const row = chans.get(mainId);
+  chans.delete(mainId);
+  await sql`delete from frostbot.mirror_channels where main_channel_id = ${mainId}`;
+  const mc = row && mirrorGuild()?.channels.cache.get(row.mirror_channel_id);
+  if (mc) await mc.delete(why).catch((e) => console.error('[mirror] delete', mc.name, e.message));
+  return Boolean(mc);
+}
+
+/** New channel in main: temporary ones are remembered and never get a mirror channel. */
+export async function onMainChannelCreate(channel) {
+  await new Promise((r) => setTimeout(r, 1500)); // let the audit log entry land
+  if (await isTemporary(channel)) {
+    await markTemporary(channel, TICKET_NAME.test(channel.name) ? 'ticket' : 'made by a bot');
+    return false;
+  }
+  return true;
+}
+
+/** Channel deleted in main: if it was temporary, its mirror copy goes too (real channels stay archived). */
+export async function onMainChannelDelete(channel) {
+  const temp = skip.has(channel.id) || TICKET_NAME.test(channel.name) || await isTemporary(channel).catch(() => false);
+  if (skip.delete(channel.id)) await sql`delete from frostbot.mirror_skip where main_channel_id = ${channel.id}`;
+  if (temp && chans.has(channel.id)) {
+    await dropMirror(channel.id, `Temporary channel #${channel.name} was deleted in the main server`);
+    console.log('[mirror] removed copy of temporary channel', channel.name);
+  }
+}
+
+/**
+ * Mirror copies of temporary channels that are already gone from main (tickets, temp voice
+ * from before this existed). `apply` false = just list them.
+ */
+export async function cleanupTemporary(mainGuild, apply = false) {
+  const mg = assertMirror(mirrorGuild());
+  await mg.channels.fetch();
+  const logs = await mainGuild.fetchAuditLogs({ type: AuditLogEvent.ChannelCreate, limit: 100 }).catch(() => null);
+  const botMade = new Set(logs?.entries.filter((e) => e.executor?.bot && e.executor.id !== client.user.id).map((e) => e.targetId) ?? []);
+  const found = [];
+  for (const row of [...chans.values()]) {
+    if (mainGuild.channels.cache.has(row.main_channel_id)) continue;
+    const mc = mg.channels.cache.get(row.mirror_channel_id);
+    if (!mc || mc.type === ChannelType.GuildCategory) continue;
+    const tempVoice = mc.type === ChannelType.GuildVoice && /'s (voice )?channel$|^temp|^🔊/i.test(mc.name);
+    if (skip.has(row.main_channel_id) || TICKET_NAME.test(mc.name) || tempVoice || botMade.has(row.main_channel_id)) {
+      found.push(mc.name);
+      if (apply) await dropMirror(row.main_channel_id, 'Mirror cleanup: temporary channel no longer in the main server');
+    }
+  }
+  return found;
 }
 const mirrorGuild = () => client.guilds.cache.get(MIRROR_GUILD_ID);
 export const mirrorEnabled = () => Boolean(MIRROR_GUILD_ID && mirrorGuild() && getBool(MAIN_GUILD_ID, 'mirror'));
@@ -224,7 +308,7 @@ export async function syncStructure(mainGuild, log = () => {}) {
     if (!chans.has(cat.id)) made++;
     await ensureMirrorCategory(cat).catch((e) => (failed++, console.error(`[mirror] category ${cat.name}:`, e.message)));
   }
-  const msgChans = all.filter((c) => MESSAGE_TYPES.has(c.type));
+  const msgChans = all.filter((c) => MESSAGE_TYPES.has(c.type) && !skip.has(c.id) && !TICKET_NAME.test(c.name));
   for (const [i, ch] of msgChans.entries()) {
     if (!chans.get(ch.id)?.webhook_id) made++;
     await ensureMirrorChannel(ch).catch((e) => (failed++, console.error(`[mirror] #${ch.name}:`, e.message)));
@@ -461,6 +545,7 @@ export function shouldMirror(message) {
   if (message.author?.id === client.user.id) return false;
   if (message.webhookId && restoreHooks.has(message.webhookId)) return false; // our own replays
   if (message.channel.isThread()) return false; // threads aren't mirrored (yet)
+  if (skip.has(message.channel.id) || TICKET_NAME.test(message.channel.name)) return false; // tickets, temp voice
   return MESSAGE_TYPES.has(message.channel.type);
 }
 

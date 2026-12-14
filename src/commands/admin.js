@@ -6,7 +6,7 @@ import { addBypass, removeBypass } from '../features/newAccounts.js';
 import { setTrusted, trustedList, isFrozen } from '../features/antinuke.js';
 import { generateDump, latestDump, dumpToText, parseDump, dumpSummary, dumpFileName } from '../features/dump.js';
 import { restore, PARTS, restoreRunning } from '../features/restore.js';
-import { mirrorStats, mirrorEnabled, syncStructure, syncRoles, syncMirrorAccess, getMirrorRow, pendingJobs } from '../features/mirror.js';
+import { mirrorStats, mirrorEnabled, syncStructure, syncRoles, syncMirrorAccess, getMirrorRow, pendingJobs, cleanupTemporary } from '../features/mirror.js';
 import { startHistory, stopHistory, historyStatus, setSkipped, setPacked, refreshHistoryPanel } from '../features/history.js';
 import { refreshBoard } from '../features/warnings.js';
 
@@ -252,7 +252,7 @@ export default [
     name: 'mirror',
     perm: P.Administrator,
     fromMirror: true,
-    usage: 'mirror <status|sync|history [start|stop|panel [off]|skip #ch|unskip #ch|first #ch|pack #ch|unpack #ch]>',
+    usage: 'mirror <status|sync|cleanup [confirm]|history [start|stop|panel [off]|skip #ch|unskip #ch|first #ch|pack #ch|unpack #ch]>',
     desc: 'Mirror status, sync roles/channels/access into it, or copy the full message history',
     async run(ctx) {
       const sub = ctx.args[0]?.toLowerCase() ?? 'status';
@@ -283,6 +283,15 @@ export default [
           `**Access:** read-only for everyone, ${a.hidden} staff-only channel(s) visible to Mirror Master only (mod line: ${a.modRole}), staff chat <#${a.chat}>`,
           '-# Only the mirror server was changed.',
         ].join('\n'), '🪞 Mirror sync done')] });
+      }
+      if (sub === 'cleanup') {
+        const apply = ctx.args[1]?.toLowerCase() === 'confirm';
+        const found = await cleanupTemporary(ctx.guild, apply);
+        if (!found.length) return reply(ctx.msg, 'ok', 'No leftover tickets or temporary voice channels in the mirror.', '🪞 Mirror cleanup');
+        const list = found.map((n) => `\`${n}\``).join(', ').slice(0, 3500);
+        return reply(ctx.msg, apply ? 'ok' : 'warn', apply
+          ? `Deleted ${found.length} mirror cop${found.length === 1 ? 'y' : 'ies'} of tickets / temporary voice channels: ${list}`
+          : `${found.length} mirror cop${found.length === 1 ? 'y' : 'ies'} of tickets / temporary voice channels that are gone from the main server: ${list}\n\nDelete them with \`${ctx.prefix} mirror cleanup confirm\`. New tickets and temp voice channels aren't mirrored anymore.`, '🪞 Mirror cleanup');
       }
       if (sub === 'history' || sub === 'backfill') {
         const action = ctx.args[1]?.toLowerCase() ?? 'status';

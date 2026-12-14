@@ -45,6 +45,7 @@ export function normalise(src) {
     .replace(/√\s*\(/g, 'sqrt(').replace(/√\s*([\w.]+)/g, 'sqrt($1)')
     .replace(/²/g, '^2').replace(/³/g, '^3')
     .replace(/\binf(inity)?\b/gi, 'Infinity')
+    .replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false')
     .replace(/\bln\s*\(/g, 'log(')
     .trim();
 }

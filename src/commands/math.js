@@ -4,6 +4,7 @@ import { AttachmentBuilder } from 'discord.js';
 import { reply } from '../util.js';
 import { getMath, parseExpr, normalise, integrate, identify, typedDigits, fmt, fmtTex } from '../features/mathcore.js';
 import { renderTex, THEME } from '../features/mathrender.js';
+import { looksLikeTex, texToTask, texExpr } from '../features/latex.js';
 import { renderPlot } from '../features/plot.js';
 
 const COOLDOWN_MS = 3000;
@@ -80,11 +81,26 @@ async function calc(ctx, input) {
   const lower = input.toLowerCase();
   if (/^(integrate|integral|int)\b/.test(lower)) return integ(ctx, input.replace(/^\S+\s*/, ''));
   if (/^(derive|derivative|diff|d\/d\w)\b/.test(lower)) return derive(ctx, input.replace(/^(derive|derivative|diff)\s*/i, ''));
-  const node = await parseExpr(input);
+  if (looksLikeTex(input)) {
+    const task = texToTask(input);
+    if (task.kind === 'integral') return integCore(ctx, task);
+    if (task.kind === 'derivative') return deriveCore(ctx, task);
+    if (task.kind === 'sum' || task.kind === 'prod') return sumCore(ctx, task);
+    return evalCore(ctx, task.expr, task.tex);
+  }
+  return evalCore(ctx, input, null);
+}
+
+/** Evaluates `expr`; shows `tex` (the user's own LaTeX) or the parsed expression. */
+async function evalCore(ctx, expr, tex) {
+  const node = await parseExpr(expr);
+  const { math } = await getMath();
+  const vars = freeVars(math, node);
+  if (vars.length) throw new Error(`I don't know ${vars.map((n) => `\`${n}\``).join(', ')}. (Use \`${ctx.prefix} plot\` for functions of x.)`);
   const v = node.evaluate();
   if (typeof v === 'function') throw new Error('That\'s a function, give it an argument.');
   const shown = typeof v === 'number' ? fmtTex(v) : `\\text{${String(v).replace(/[{}\\]/g, '')}}`;
-  const lines = [`${node.toTex({ parenthesis: 'auto', implicit: 'hide' })} = ${shown}`];
+  const lines = [`${tex ?? node.toTex({ parenthesis: 'auto', implicit: 'hide' })} = ${shown}`];
   const cf = typeof v === 'number' ? closedFormLine(v) : null;
   if (cf) lines.push(cf);
   return send(ctx, await renderTex(lines), `\`${typeof v === 'number' ? fmt(v) : String(v)}\``);
@@ -93,7 +109,7 @@ async function calc(ctx, input) {
 // ---------------------------------------------------------------- integrate
 
 async function integ(ctx, input) {
-  const { math } = await getMath();
+  if (/^\$?\\int/.test(input.trim())) return integCore(ctx, texToTask(input));
   let body = input;
   let lo;
   let hi;
@@ -106,8 +122,14 @@ async function integ(ctx, input) {
     if (parts.length === 3) [body, lo, hi] = parts;
   }
   if (lo == null) throw new Error('I need limits, e.g. `integrate t^-0.5 * e^-t dt from 0 to inf`. (Numeric integrals only.)');
-  let v = body.match(/\s*\bd([a-zA-Z]|theta)\s*$/)?.[1];
-  if (v) body = body.slice(0, body.length - body.match(/\s*\bd([a-zA-Z]|theta)\s*$/)[0].length);
+  const dv = body.match(/\s*\\?,?\s*\bd([a-zA-Z]|theta)\s*$/);
+  if (dv) body = body.slice(0, dv.index);
+  const tex = (x) => (looksLikeTex(x) ? texExpr(x) : x);
+  return integCore(ctx, { body: tex(body), lo: tex(lo), hi: tex(hi), v: dv?.[1] ?? null, tex: null });
+}
+
+async function integCore(ctx, { body, lo, hi, v, tex }) {
+  const { math } = await getMath();
   const node = await parseExpr(body);
   const vars = freeVars(math, node);
   if (!v) {
@@ -125,7 +147,64 @@ async function integ(ctx, input) {
   if (!Number.isFinite(value)) throw new Error('That integral doesn\'t converge (or blew up numerically).');
   const rel = error / Math.max(1e-300, Math.abs(value));
   const digits = Math.max(2, Math.min(14, Math.floor(-Math.log10(rel || 1e-16))));
-  const lines = [`\\int_{${await texOf(lo)}}^{${await texOf(hi)}} ${node.toTex({ parenthesis: 'auto', implicit: 'hide' })} \\,\\mathrm{d}${v === 'theta' ? '\\theta' : v} \\approx ${fmtTex(value, digits)}`];
+  const left = tex ?? `\\int_{${await texOf(lo)}}^{${await texOf(hi)}} ${node.toTex({ parenthesis: 'auto', implicit: 'hide' })} \\,\\mathrm{d}${v === 'theta' ? '\\theta' : v}`;
+  const lines = [`${left} \\approx ${fmtTex(value, digits)}`];
+  const cf = closedFormLine(value, digits);
+  if (cf) lines.push(cf);
+  if (digits < 8) lines.push({ tex: `\\text{(only about ${digits} digits are reliable)}`, color: THEME.muted, scale: 0.7 });
+  return send(ctx, await renderTex(lines), `\`${fmt(value, digits)}\``);
+}
+
+// ---------------------------------------------------------------- sums & products (from LaTeX)
+
+async function sumCore(ctx, { kind, v, lo, hi, body, tex }) {
+  const node = await parseExpr(body);
+  const f = node.compile();
+  const term = (n) => f.evaluate({ [v]: n });
+  const a = await num(lo);
+  const b = await num(hi);
+  if (!Number.isInteger(a) || !(Number.isInteger(b) || b === Infinity)) throw new Error('Sum limits have to be whole numbers (or ∞).');
+  let value;
+  let digits = 14;
+  if (b !== Infinity) {
+    if (b - a > 1e6) throw new Error('That\'s more than a million terms.');
+    value = kind === 'sum' ? 0 : 1;
+    for (let n = a; n <= b; n++) value = kind === 'sum' ? value + term(n) : value * term(n);
+  } else {
+    if (kind === 'prod') throw new Error('Infinite products aren\'t supported, only finite ones.');
+    // Add terms directly, then estimate the tail with ∫_{N+½}^∞ (very accurate for smooth terms);
+    // compare two cut-offs to see how many digits hold.
+    const partial = (N) => { let s2 = 0; for (let n = a; n <= N; n++) s2 += term(n); return s2; };
+    const tail = (N) => integrate(term, N + 0.5, Infinity).value;
+    const est = (N) => partial(N) + tail(N);
+    const first = Array.from({ length: 40 }, (_, k) => term(a + k));
+    if (first.some((t) => typeof t !== 'number' || Number.isNaN(t))) throw new Error('The terms have to be real numbers.');
+    const flips = first.slice(1).filter((t, k) => Math.sign(t) !== Math.sign(first[k]) && t !== 0).length;
+    let v1;
+    let v2;
+    if (flips >= 30) {
+      // Alternating: average consecutive partial sums over and over (an Euler-style transform).
+      const accel = (N) => {
+        let row = [];
+        let s2 = partial(N);
+        for (let k = 0; k <= 24; k++) { row.push(s2); s2 += term(N + 1 + k); }
+        for (let lvl = 0; lvl < 20; lvl++) row = row.slice(1).map((x, k) => (x + row[k]) / 2);
+        return row[row.length - 1];
+      };
+      v1 = accel(a + 500);
+      v2 = accel(a + 1000);
+    } else if (first.every((t) => t >= 0) || first.every((t) => t <= 0)) {
+      v1 = est(a + 2000);
+      v2 = est(a + 4000);
+    } else {
+      throw new Error('I can only do infinite sums whose terms keep one sign or alternate.');
+    }
+    value = v2;
+    const diff = Math.abs(v1 - v2) / Math.max(1e-300, Math.abs(v2));
+    digits = Math.max(2, Math.min(13, Math.floor(-Math.log10(diff || 1e-15))));
+    if (!Number.isFinite(value)) throw new Error('That sum doesn\'t converge.');
+  }
+  const lines = [`${tex} ${b === Infinity ? '\\approx' : '='} ${fmtTex(value, digits)}`];
   const cf = closedFormLine(value, digits);
   if (cf) lines.push(cf);
   if (digits < 8) lines.push({ tex: `\\text{(only about ${digits} digits are reliable)}`, color: THEME.muted, scale: 0.7 });
@@ -135,13 +214,18 @@ async function integ(ctx, input) {
 // ---------------------------------------------------------------- derive
 
 async function derive(ctx, input) {
-  const { math, derivative, simplify } = await getMath();
+  if (/^\$?\\[dt]?frac\s*\{\s*(\\mathrm\{d\}|d)/.test(input.trim())) return deriveCore(ctx, texToTask(input));
   let body = input;
   let v = null;
   let m = body.match(/^d\/d([a-zA-Z]|theta)\s+/i);
   if (m) { v = m[1]; body = body.slice(m[0].length); }
   m = body.match(/\s+(?:wrt|with respect to|by|d)\s*([a-zA-Z]|theta)\s*$/i);
   if (m) { v = m[1]; body = body.slice(0, m.index); }
+  return deriveCore(ctx, { body: looksLikeTex(body) ? texExpr(body) : body, v, tex: null });
+}
+
+async function deriveCore(ctx, { body, v, tex }) {
+  const { math, derivative, simplify } = await getMath();
   const node = await parseExpr(body);
   if (!v) {
     const vars = freeVars(math, node);
@@ -151,8 +235,8 @@ async function derive(ctx, input) {
   let d = derivative(node, v);
   try { d = simplify(d); } catch { /* keep the unsimplified one */ }
   const V = v === 'theta' ? '\\theta' : v;
-  const lines = [`\\frac{\\mathrm d}{\\mathrm d${V}}\\left[${node.toTex({ parenthesis: 'auto', implicit: 'hide' })}\\right] = ${d.toTex({ parenthesis: 'auto', implicit: 'hide' })}`];
-  return send(ctx, await renderTex(lines), `\`${d.toString()}\``);
+  const left = tex ?? `\\frac{\\mathrm d}{\\mathrm d${V}}\\left[${node.toTex({ parenthesis: 'auto', implicit: 'hide' })}\\right]`;
+  return send(ctx, await renderTex([`${left} = ${d.toTex({ parenthesis: 'auto', implicit: 'hide' })}`]), `\`${d.toString()}\``);
 }
 
 // ---------------------------------------------------------------- identify
@@ -215,7 +299,8 @@ async function plot(ctx, input) {
       const [fa, fb] = [na.compile(), nb.compile()];
       curves.push({ kind: 'param', fx: (t) => fa.evaluate({ t }), fy: (t) => fb.evaluate({ t }), tRange: tr ?? [0, 2 * Math.PI], tex: `\\left(${na.toTex({ implicit: 'hide' })},\\ ${nb.toTex({ implicit: 'hide' })}\\right)` });
     } else {
-      const node = await parseExpr(p.replace(/^(y|f\(x\))\s*=\s*/i, ''));
+      const fx = p.replace(/^(y|f\(x\))\s*=\s*/i, '');
+      const node = await parseExpr(looksLikeTex(fx) ? texExpr(fx) : fx);
       const vars = freeVars(math, node).filter((n) => n !== 'x');
       if (vars.length) throw new Error(`Plot uses \`x\` as the variable; I don't know ${vars.map((n) => `\`${n}\``).join(', ')}. For a curve in t write \`(x(t), y(t))\`, for polar \`r = …\`.`);
       const f = node.compile();
@@ -227,6 +312,40 @@ async function plot(ctx, input) {
 
 // ---------------------------------------------------------------- tex
 
+const TEXT_CMDS = { textcircled: 1, raisebox: 2, LaTeX: 0, TeX: 0 };
+
+/**
+ * Text-mode LaTeX → MathJax: \textcircled, \raisebox, \LaTeX only exist as math macros here, so
+ * each one is put in $…$ itself, with its text arguments processed the same way (inside out).
+ */
+function textMode(s) {
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const m = s.slice(i).match(/^\\([a-zA-Z]+)/);
+    if (!m || !(m[1] in TEXT_CMDS)) { out += s[i]; i++; continue; }
+    i += m[0].length;
+    const args = [];
+    for (let k = 0; k < TEXT_CMDS[m[1]]; k++) {
+      while (s[i] === ' ') i++;
+      if (s[i] !== '{') throw new Error(`\\${m[1]} needs ${TEXT_CMDS[m[1]]} {argument}${TEXT_CMDS[m[1]] > 1 ? 's' : ''}.`);
+      let d = 0;
+      let j = i;
+      for (; j < s.length; j++) {
+        if (s[j] === '{') d++;
+        else if (s[j] === '}' && --d === 0) break;
+      }
+      if (d) throw new Error('Unbalanced { } in the LaTeX.');
+      const inner = s.slice(i + 1, j);
+      // \raisebox's first argument is a length, not text
+      args.push(m[1] === 'raisebox' && k === 0 ? inner : textMode(inner));
+      i = j + 1;
+    }
+    out += `$\\${m[1]}${args.map((a) => `{${a}}`).join('')}$`;
+  }
+  return out;
+}
+
 async function tex(ctx, input) {
   const src = input
     .replace(/^```(?:latex|tex)?\s*|\s*```$/g, '')
@@ -234,6 +353,11 @@ async function tex(ctx, input) {
     .replace(/^\\\[([\s\S]*)\\\]$/, '$1').replace(/^\\\(([\s\S]*)\\\)$/, '$1')
     .trim();
   if (src.length > 1500) throw new Error('Keep it under 1500 characters.');
+  // `$` inside the input (not just around it) = text mode, like a LaTeX document: math goes in $…$.
+  let text = src.replace(/\\begin\{math\}|\\\(/g, '$').replace(/\\end\{math\}|\\\)/g, '$');
+  let dollars = (text.match(/(?<!\\)\$/g) ?? []).length;
+  if (dollars % 2 && text.startsWith('$')) { text = text.slice(1); dollars--; } // a stray opening $
+  if (dollars) return send(ctx, await renderTex([`\\text{${textMode(text)}}`]));
   const lines = src.split(/\\\\\s*\n|\n{2,}/).map((l) => l.trim()).filter(Boolean).slice(0, 12);
   return send(ctx, await renderTex(lines.length > 1 && !/\\begin\{/.test(src) ? lines : [src]));
 }

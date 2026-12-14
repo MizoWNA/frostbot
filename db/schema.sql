@@ -33,6 +33,14 @@ create table if not exists frostbot.mirror_channels (
   webhook_token     text
 );
 
+-- Temporary channels made by other bots (Ticket Tool tickets, Astro temp voice): never mirrored,
+-- and their mirror copy (if one exists from before) is deleted when they go.
+create table if not exists frostbot.mirror_skip (
+  main_channel_id text primary key,
+  reason          text not null,
+  created_at      timestamptz not null default now()
+);
+
 -- main message id <-> mirror message id. Temporary: only kept so edits/deletes can be
 -- synced to the mirror; rows older than `mirror_map_days` are pruned.
 create table if not exists frostbot.mirror_messages (

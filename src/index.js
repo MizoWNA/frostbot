@@ -97,11 +97,16 @@ client.on(Events.MessageBulkDelete, (msgs) => msgs.forEach((m) => mirror.onDelet
 
 client.on(Events.ChannelCreate, async (ch) => {
   if (!isMain(ch.guild) || !mirror.mirrorEnabled() || !mirror.MESSAGE_TYPES.has(ch.type)) return;
+  if (!(await mirror.onMainChannelCreate(ch).catch(() => true))) return; // ticket / temp voice: not mirrored
   await mirror.ensureMirrorChannel(ch).catch(() => {});
   mirror.scheduleAccessSync(ch.guild);
 });
+client.on(Events.ChannelDelete, (ch) => {
+  if (isMain(ch.guild) && mirror.mirrorEnabled()) mirror.onMainChannelDelete(ch).catch((e) => console.error('[mirror] channel delete:', e.message));
+});
 client.on(Events.ChannelUpdate, (o, n) => {
   if (!isMain(n.guild) || !mirror.mirrorEnabled() || !mirror.MESSAGE_TYPES.has(n.type)) return;
+  if (mirror.isSkipped(n.id) || (mirror.TICKET_NAME.test(n.name) && !mirror.getMirrorRow(n.id))) return; // temporary channels
   if (o.name !== n.name || o.nsfw !== n.nsfw || o.parentId !== n.parentId) mirror.ensureMirrorChannel(n, { rename: o.name !== n.name }).catch(() => {});
   if (!o.permissionOverwrites.cache.equals(n.permissionOverwrites.cache) || o.parentId !== n.parentId) mirror.scheduleAccessSync(n.guild);
 });

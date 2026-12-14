@@ -28,7 +28,17 @@ async function mathjax() {
   // No \require, \href or HTML-ish packages: nothing that loads files or makes links.
   const packages = AllPackages.filter((p) => !['require', 'autoload', 'html', 'bussproofs'].includes(p));
   const doc = MJ.document('', {
-    InputJax: new TeX({ packages, formatError: (_jax, err) => { throw new Error(err.message); } }),
+    InputJax: new TeX({
+      packages,
+      formatError: (_jax, err) => { throw new Error(err.message); },
+      // A few text-mode LaTeX commands people reach for that MathJax doesn't have.
+      macros: {
+        textcircled: ['\\enclose{circle}{\\kern2mu\\text{#1}\\kern2mu}', 1],
+        raisebox: ['\\raise{#1}{\\text{#2}}', 2],
+        LaTeX: '\mathrm{L\kern-.3em{\small A}\kern-.1em T\kern-.15em E\kern-.1em X}',
+        TeX: '\mathrm{T\kern-.15em E\kern-.1em X}',
+      },
+    }),
     OutputJax: new SVG({ fontCache: 'none' }),
   });
   mj = { doc, adaptor };
