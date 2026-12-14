@@ -2,7 +2,9 @@ package net.frostonia.bridge;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -33,15 +35,18 @@ import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.block.Action;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Spawn protection: within {@code spawn-protection-radius} blocks of the /setspawn spot (measured
  * flat, any height) blocks can't be broken, placed, burned or blown up, and nothing pushes or
  * flows in from outside. Players with {@code frostonia.spawn.build} (ops) can still build.
  * Chests, doors, buttons etc. still work. Players inside can't be hurt (except by the void or
- * /kill) and can't attack players outside. {@code /spawnprotect <radius|off|damage on|off>}.
+ * /kill) and can't attack players outside.
+ * {@code /spawnprotect <radius|off|damage on|off|allow <player>|remove <player>|builders>}.
  */
 final class SpawnProtection implements Listener, TabExecutor {
     private static final int DEFAULT_RADIUS = 200;
@@ -54,6 +59,7 @@ final class SpawnProtection implements Listener, TabExecutor {
         this.spawn = spawn;
         plugin.getConfig().addDefault("spawn-protection-radius", DEFAULT_RADIUS);
         plugin.getConfig().addDefault("spawn-protection-damage", true);
+        plugin.getConfig().addDefault("spawn-protection-builders", List.of());
         plugin.getConfig().options().copyDefaults(true);
         plugin.saveConfig();
     }
@@ -64,6 +70,15 @@ final class SpawnProtection implements Listener, TabExecutor {
 
     private boolean noDamage() {
         return plugin.getConfig().getBoolean("spawn-protection-damage", true);
+    }
+
+    /** UUIDs (as strings) of players allowed to build at spawn without being op. */
+    private List<String> builders() {
+        return new ArrayList<>(plugin.getConfig().getStringList("spawn-protection-builders"));
+    }
+
+    private boolean canBuild(Player p) {
+        return p.hasPermission("frostonia.spawn.build") || builders().contains(p.getUniqueId().toString());
     }
 
     /** Checks blocks against one snapshot of the centre and radius. */
@@ -93,7 +108,7 @@ final class SpawnProtection implements Listener, TabExecutor {
 
     /** Cancels for players who can't build at spawn, with a hint in the action bar. */
     private void denyPlayer(Player p, Location at, Cancellable event) {
-        if (p == null || p.hasPermission("frostonia.spawn.build") || !protectedAt(at)) return;
+        if (p == null || canBuild(p) || !protectedAt(at)) return;
         event.setCancelled(true);
         p.sendActionBar(Component.text("Spawn is protected", NamedTextColor.RED));
     }
@@ -181,7 +196,7 @@ final class SpawnProtection implements Listener, TabExecutor {
     public void onIgnite(BlockIgniteEvent e) {
         if (!protectedAt(e.getBlock().getLocation())) return;
         Player p = e.getPlayer();
-        if (p != null && p.hasPermission("frostonia.spawn.build")) return; // ops lighting a fireplace
+        if (p != null && canBuild(p)) return; // builders lighting a fireplace
         e.setCancelled(true);
     }
 
@@ -208,7 +223,7 @@ final class SpawnProtection implements Listener, TabExecutor {
         if (e instanceof HangingBreakByEntityEvent by) {
             Entity remover = by.getRemover();
             if (remover instanceof Projectile proj && proj.getShooter() instanceof Entity shooter) remover = shooter;
-            if (remover instanceof Player p && p.hasPermission("frostonia.spawn.build")) return;
+            if (remover instanceof Player p && canBuild(p)) return;
             e.setCancelled(true);
             if (remover instanceof Player p) p.sendActionBar(Component.text("Spawn is protected", NamedTextColor.RED));
             return;
@@ -255,7 +270,48 @@ final class SpawnProtection implements Listener, TabExecutor {
             sender.sendMessage(Component.text(r == 0 ? "Spawn protection is off. Turn it on with /spawnprotect <radius>, e.g. /spawnprotect 200."
                 : "Spawn is protected for " + r + " blocks around " + c.getBlockX() + " " + c.getBlockY() + " " + c.getBlockZ()
                 + " (any height)" + (noDamage() ? ", and players there can't be hurt" : "")
-                + ". Change it with /spawnprotect <radius>, /spawnprotect off, or /spawnprotect damage on|off.", NamedTextColor.AQUA));
+                + ". Change it with /spawnprotect <radius>, /spawnprotect off, or /spawnprotect damage on|off."
+                + " Builders: /spawnprotect allow|remove <player>, /spawnprotect builders.", NamedTextColor.AQUA));
+            return true;
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (sub.equals("builders") || sub.equals("list")) {
+            List<String> names = builders().stream().map(id -> {
+                OfflinePlayer op = Bukkit.getOfflinePlayer(UUID.fromString(id));
+                return op.getName() != null ? op.getName() : id;
+            }).sorted(String.CASE_INSENSITIVE_ORDER).toList();
+            sender.sendMessage(Component.text(names.isEmpty()
+                ? "Only ops can build at spawn. Let someone build with /spawnprotect allow <player>."
+                : "Can build at spawn (besides ops): " + String.join(", ", names) + ". Remove with /spawnprotect remove <player>.", NamedTextColor.AQUA));
+            return true;
+        }
+        if (sub.equals("allow") || sub.equals("add") || sub.equals("remove") || sub.equals("deny")) {
+            boolean add = sub.equals("allow") || sub.equals("add");
+            if (args.length < 2) {
+                sender.sendMessage(Component.text("Usage: /spawnprotect " + sub + " <player>", NamedTextColor.RED));
+                return true;
+            }
+            Player online = Bukkit.getPlayerExact(args[1]);
+            OfflinePlayer target = online != null ? online : Bukkit.getOfflinePlayerIfCached(args[1]);
+            if (target == null) {
+                sender.sendMessage(Component.text("I don't know a player called " + args[1] + ". They need to have joined the server before.", NamedTextColor.RED));
+                return true;
+            }
+            String name = target.getName() != null ? target.getName() : args[1];
+            List<String> list = builders();
+            String id = target.getUniqueId().toString();
+            if (add == list.contains(id)) {
+                sender.sendMessage(Component.text(name + (add ? " can already build at spawn." : " isn't on the builder list."), NamedTextColor.YELLOW));
+                return true;
+            }
+            if (add) list.add(id); else list.remove(id);
+            plugin.getConfig().set("spawn-protection-builders", list);
+            plugin.saveConfig();
+            plugin.getLogger().info(sender.getName() + (add ? " let " : " stopped ") + name + (add ? " build at spawn" : " building at spawn"));
+            sender.sendMessage(Component.text(add ? name + " can now build at spawn." : name + " can't build at spawn anymore.", NamedTextColor.GREEN));
+            if (target.getPlayer() != null && target.getPlayer() != sender) {
+                target.getPlayer().sendMessage(Component.text(add ? "You can now build at spawn." : "You can't build at spawn anymore.", add ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+            }
             return true;
         }
         if (args[0].equalsIgnoreCase("damage")) {
@@ -295,8 +351,16 @@ final class SpawnProtection implements Listener, TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 2 && args[0].equalsIgnoreCase("damage")) return List.of("on", "off");
+        if (args.length == 2 && List.of("allow", "add").contains(args[0].toLowerCase(Locale.ROOT))) {
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName)
+                .filter(n -> n.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+        }
+        if (args.length == 2 && List.of("remove", "deny").contains(args[0].toLowerCase(Locale.ROOT))) {
+            return builders().stream().map(id -> Bukkit.getOfflinePlayer(UUID.fromString(id)).getName())
+                .filter(n -> n != null && n.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+        }
         return args.length == 1
-            ? List.of("200", "100", "50", "off", "damage").stream().filter(o -> o.startsWith(args[0].toLowerCase(Locale.ROOT))).toList()
+            ? List.of("200", "100", "50", "off", "damage", "allow", "remove", "builders").stream().filter(o -> o.startsWith(args[0].toLowerCase(Locale.ROOT))).toList()
             : List.of();
     }
 }

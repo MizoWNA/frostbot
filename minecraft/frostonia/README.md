@@ -42,6 +42,9 @@ database login as Matchbox, so no bot token goes on the server.
   `/spawnprotect off` turns it off (`spawn-protection-radius` in config.yml). Players inside can't
   be hurt by anything except the void or `/kill`, and can't attack players outside;
   `/spawnprotect damage off` turns that part off (`spawn-protection-damage`).
+  To let someone build there without making them op: `/spawnprotect allow <player>`;
+  `/spawnprotect remove <player>` takes it away and `/spawnprotect builders` lists them
+  (`spawn-protection-builders` in config.yml, stored by UUID so name changes don't matter).
 - **News bar:** `frst mc news <text>` (Discord admins) puts a boss bar at the top of everyone's
   screen. Discord timestamps (`<t:1797112800:R>`) count down live and the bar fills up as the
   time gets closer; it goes away an hour after the countdown, or with `frst mc news clear [id]`.

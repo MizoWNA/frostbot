@@ -29,8 +29,8 @@ commands:
     description: Teleport to spawn (has a cooldown)
     usage: /spawn
   spawnprotect:
-    description: Show or change how far around spawn blocks are protected
-    usage: /spawnprotect [radius|off|damage on|off]
+    description: Spawn protection radius, damage, and who can build there
+    usage: /spawnprotect [radius|off|damage on|off|allow <player>|remove <player>|builders]
     permission: frostonia.spawn.admin
   spawncooldown:
     description: Show or change the /spawn cooldown, or reset a player's
