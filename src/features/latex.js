@@ -87,6 +87,13 @@ export function texExpr(src) {
         i = k;
         const w = a.trim();
         if (FUNCS.has(w)) { const r = fn(w, s, i); out += r[0]; i = r[1]; } else out += ` ${w === 'd' ? 'd' : texExpr(w)} `;
+      } else if (name === 'sum' || name === 'prod') { // Σ/Π inside an expression
+        const { lo, hi, i: k } = limits(s, i);
+        const m = lo?.match(/^\s*\\?([a-zA-Z]+)\s*=\s*(.+)$/);
+        if (!m || hi == null) throw new Error(`Write it like \`\\${name}_{n=1}^{10} …\`.`);
+        const [body, l] = term(s, k);
+        out += ` ${name}range(${texExpr(body)}, ${m[1]}, ${texExpr(m[2])}, ${texExpr(hi)}) `;
+        i = l;
       } else if (FUNCS.has(name)) {
         const r = fn(name, s, i);
         out += r[0];
@@ -131,6 +138,34 @@ function fn(name, s, i) {
   let call = base ? `log(${texExpr(arg)}, ${texExpr(base)})` : `${f}(${texExpr(arg)})`;
   if (pow != null) call = pow.trim() === '-1' && ['sin', 'cos', 'tan'].includes(f) ? `a${f}(${texExpr(arg)})` : `(${call})^(${texExpr(pow)})`;
   return [call, j];
+}
+
+/** The body of a Σ/Π: a bracketed group, or everything up to the next + / - / closing bracket. */
+function term(s, i) {
+  while (s[i] === ' ') i++;
+  const left = s.slice(i).match(/^\\left\s*([(\[])/);
+  if (left || s[i] === '(' || s[i] === '{') {
+    const open = left ? left[1] : s[i];
+    const close = { '(': ')', '[': ']', '{': '}' }[open];
+    let d = 0;
+    for (let j = i; j < s.length; j++) {
+      if (s[j] === open) d++;
+      else if (s[j] === close && --d === 0) {
+        const end = s.slice(0, j).match(/\\right\s*$/) ? j - s.slice(0, j).match(/\\right\s*$/)[0].length : j;
+        const start = left ? i + left[0].length : i + 1;
+        return [s.slice(start, end), j + 1];
+      }
+    }
+  }
+  let d = 0;
+  let j = i;
+  for (; j < s.length; j++) {
+    const c = s[j];
+    if ('({['.includes(c)) d++;
+    else if (')}]'.includes(c)) { if (d === 0) break; d--; } else if (d === 0 && (c === '+' || c === '-') && j > i && !/[\^_{(]\s*$/.test(s.slice(i, j))) break;
+    else if (d === 0 && s.slice(j).startsWith('\\right')) break;
+  }
+  return [s.slice(i, j), j];
 }
 
 /** Reads `_x^y` / `^y_x` limits after \int, \sum, \prod. */

@@ -3,6 +3,8 @@
 // closed-form finder ("1.7724538509 ≈ √π").
 
 let M = null;
+/** Work limit for sums/products, reset per command. */
+export const budget = { used: 0, max: 3_000_000 };
 
 /** mathjs with everything that could load code, define things or loop forever switched off. */
 export async function getMath() {
@@ -12,6 +14,33 @@ export async function getMath() {
   const parse = math.parse;
   const derivative = math.derivative;
   const simplify = math.simplify;
+  // Σ / Π over a range, usable anywhere in an expression (LaTeX \sum/\prod inside other terms).
+  // rawArgs: the body arrives unevaluated and is evaluated once per index.
+  const bigop = (kind) => {
+    const f = (args, _m, scope) => {
+      const [body, varNode, loN, hiN] = args;
+      const base = {};
+      if (scope && typeof scope.keys === 'function' && typeof scope.get === 'function') {
+        const it = scope.keys();
+        for (let r = it.next(); !r.done; r = it.next()) base[r.value] = scope.get(r.value);
+      } else Object.assign(base, scope);
+      const lo = loN.compile().evaluate(base);
+      const hi = hiN.compile().evaluate(base);
+      if (!Number.isInteger(lo) || !Number.isInteger(hi)) throw new Error('Sum/product limits have to be whole numbers (infinite ones only work on the outermost sum).');
+      budget.used += Math.max(0, hi - lo + 1);
+      if (budget.used > budget.max) throw new Error(`That's more than ${budget.max.toLocaleString('en-US')} terms in total, too much work for me.`);
+      const code = body.compile();
+      let acc = kind === 'sum' ? 0 : 1;
+      for (let n = lo; n <= hi; n++) {
+        const t = code.evaluate({ ...base, [varNode.name]: n });
+        acc = kind === 'sum' ? acc + t : acc * t;
+      }
+      return acc;
+    };
+    f.rawArgs = true;
+    return f;
+  };
+  math.import({ sumrange: bigop('sum'), prodrange: bigop('prod') }, { override: true });
   const blocked = () => { throw new Error('That function is turned off here.'); };
   math.import({
     import: blocked, createUnit: blocked, evaluate: blocked, parse: blocked, simplify: blocked,

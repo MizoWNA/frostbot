@@ -2,7 +2,7 @@
 // images (MathJax), with the plain number underneath to copy.
 import { AttachmentBuilder } from 'discord.js';
 import { reply } from '../util.js';
-import { getMath, parseExpr, normalise, integrate, identify, typedDigits, fmt, fmtTex } from '../features/mathcore.js';
+import { budget, getMath, parseExpr, normalise, integrate, identify, typedDigits, fmt, fmtTex } from '../features/mathcore.js';
 import { renderTex, THEME } from '../features/mathrender.js';
 import { looksLikeTex, texToTask, texExpr } from '../features/latex.js';
 import { renderPlot } from '../features/plot.js';
@@ -30,10 +30,14 @@ function splitTop(s, seps = ',;') {
 /** Free variables of an expression (not functions, not constants like pi). */
 function freeVars(math, node) {
   const vars = new Set();
+  const bound = new Set();
+  node.traverse((n) => {
+    if (n.type === 'FunctionNode' && /^(sum|prod)range$/.test(n.fn?.name) && n.args[1]?.name) bound.add(n.args[1].name);
+  });
   node.traverse((n, path) => {
     if (n.type === 'SymbolNode' && path !== 'fn' && !(n.name in math && typeof math[n.name] !== 'function')) vars.add(n.name);
   });
-  return [...vars];
+  return [...vars].filter((v) => !bound.has(v));
 }
 
 async function num(src) {
@@ -59,6 +63,7 @@ const wrap = (usage, fn) => async (ctx) => {
   const wait = (lastUse.get(ctx.msg.author.id) ?? 0) + COOLDOWN_MS - Date.now();
   if (wait > 0) return reply(ctx.msg, 'warn', `One sec, try again in ${Math.ceil(wait / 1000)}s.`);
   lastUse.set(ctx.msg.author.id, Date.now());
+  budget.used = 0;
   ctx.msg.channel.sendTyping().catch(() => {});
   try {
     return await fn(ctx, input);
@@ -168,6 +173,7 @@ async function sumCore(ctx, { kind, v, lo, hi, body, tex }) {
   let digits = 14;
   if (b !== Infinity) {
     if (b - a > 1e6) throw new Error('That\'s more than a million terms.');
+    budget.used += b - a + 1;
     value = kind === 'sum' ? 0 : 1;
     for (let n = a; n <= b; n++) value = kind === 'sum' ? value + term(n) : value * term(n);
   } else {
