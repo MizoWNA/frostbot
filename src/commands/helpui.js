@@ -72,6 +72,7 @@ export const CATEGORY_INFO = {
   '⛏️ Minecraft': { emoji: '⛏️', color: 0x57f287, blurb: 'The Minecraft server: linking, profiles, news, console and Matchbox games.' },
   '❄️ Frost leaderboard': { emoji: '❄️', color: 0x7dd3fc, blurb: 'Messages (Discord + Minecraft chat) and playtime rankings.' },
   '🏆 Halls': { emoji: '🏆', color: 0xf5c542, blurb: 'Reply to a message to quote it into the hall of fame or hall of shame.' },
+  '🧮 Math': { emoji: '🧮', color: 0x5865f2, blurb: 'Calculator, integrals, derivatives, graphs and LaTeX, answered as typeset images.' },
   '📝 To-do': { emoji: '📝', color: 0x57f287, blurb: 'Your own private to-do list. Nobody else can see or change it.' },
   '🛡️ Protection, backups & settings': { emoji: '🛡️', color: 0xa78bfa, blurb: 'Anti-nuke, new-account checks, backups, restore, the mirror and settings.' },
 };
@@ -94,6 +95,12 @@ const EXAMPLES = {
   backup: ['backup', 'backup txt'],
   hof: ['hof  (as a reply to the message)', 'hof https://discord.com/channels/…'],
   hos: ['hos  (as a reply to the message)'],
+  calc: ['calc gamma(0.5)', 'calc 2^10 / 3'],
+  integrate: ['integrate t^-0.5 * e^-t dt from 0 to inf', 'integrate sin(x)/x, 0, pi'],
+  derive: ['derive x^2 sin(x)', 'derive x^y wrt y'],
+  identify: ['identify 1.7724538'],
+  plot: ['plot sin(x), cos(x) x=-2pi..2pi', 'plot r = 1 + cos(theta)', 'plot (cos(3t), sin(2t))'],
+  tex: ['tex \\int_0^1 x^2\\,dx = \\tfrac13'],
   todo: ['todo add add /sethome cooldown to help', 'todo done 3', 'todo done 2 5 7', 'todo edit 4 fix the news bar colours'],
 };
 

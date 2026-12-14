@@ -13,6 +13,7 @@ import matchbox from './matchbox.js';
 import frost from './frost.js';
 import todo from './todo.js';
 import hall from './hall.js';
+import mathCmds from './math.js';
 import { sendPaged, helpPages, commandCard, guidePages } from './helpui.js';
 
 const GROUPS = [
@@ -22,6 +23,7 @@ const GROUPS = [
   ['⛏️ Minecraft', matchbox],
   ['❄️ Frost leaderboard', frost],
   ['🏆 Halls', hall],
+  ['🧮 Math', mathCmds],
   ['📝 To-do', todo],
   ['🛡️ Protection, backups & settings', admin],
 ];
