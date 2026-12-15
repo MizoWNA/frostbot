@@ -3,27 +3,104 @@
 // closed-form finder ("1.7724538509 ≈ √π").
 
 let M = null;
-/** Work limit for sums/products, reset per command. */
-export const budget = { used: 0, max: 3_000_000 };
+/** Work and time limits, reset per command (`startBudget`). Loops call `tick()`. */
+export const budget = { used: 0, max: 3_000_000, ops: 0, deadline: Infinity, seconds: 6 };
+export function startBudget(seconds = 6) {
+  Object.assign(budget, { used: 0, ops: 0, seconds, deadline: Date.now() + seconds * 1000 });
+}
+export function tick() {
+  if ((++budget.ops & 127) === 0 && Date.now() > budget.deadline) {
+    throw new Error(`That took more than ${budget.seconds} seconds, so I stopped it.`);
+  }
+}
 
-/** mathjs with everything that could load code, define things or loop forever switched off. */
+const isC = (x) => x != null && typeof x === 'object' && typeof x.re === 'number' && typeof x.im === 'number';
+
+/** Complex results with a rounding-noise part (e^{iπ} = -1 + 1.2e-16i) → the clean value. */
+export function clean(x) {
+  if (!isC(x)) return x;
+  const s = Math.max(Math.abs(x.re), Math.abs(x.im));
+  const re = Math.abs(x.re) < 1e-14 * s ? 0 : x.re;
+  const im = Math.abs(x.im) < 1e-14 * s ? 0 : x.im;
+  return im === 0 ? re : { re, im, isComplex: true };
+}
+
+// ζ(s) by Euler–Maclaurin (mathjs's own gives NaN off the real line and hangs for large Im s).
+const B2K = [1 / 6, -1 / 30, 1 / 42, -1 / 30, 5 / 66, -691 / 2730, 7 / 6, -3617 / 510, 43867 / 798, -174611 / 330,
+  854513 / 138, -236364091 / 2730, 8553103 / 6, -23749461029 / 870, 8615841276005 / 14322];
+const cmul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+const cdiv = (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+/** n^{-s} for real n > 0. */
+const npow = (n, s) => { const l = Math.log(n); const m = Math.exp(-s[0] * l); return [m * Math.cos(s[1] * l), -m * Math.sin(s[1] * l)]; };
+function zetaEM(s) {
+  const t = Math.abs(s[1]);
+  const N = 30 + Math.ceil(t / 2);
+  let acc = [0, 0];
+  for (let n = 1; n < N; n++) { const p = npow(n, s); acc[0] += p[0]; acc[1] += p[1]; if ((n & 1023) === 0) tick(); }
+  const nS = npow(N, s); // N^{-s}
+  const tail = cdiv(cmul(nS, [N, 0]), [s[0] - 1, s[1]]); // N^{1-s}/(s-1)
+  acc = [acc[0] + tail[0] + nS[0] / 2, acc[1] + tail[1] + nS[1] / 2];
+  // Σ B_{2k}/(2k)! · s(s+1)…(s+2k-2) · N^{-s-2k+1}
+  let poch = [s[0], s[1]]; // s(s+1)…(s+2k-2)
+  let fact = 2; // (2k)!
+  let pw = cdiv(nS, [N, 0]); // N^{-s-1}
+  for (let k = 1; k <= B2K.length; k++) {
+    const term = cmul(poch, pw);
+    acc[0] += (B2K[k - 1] / fact) * term[0];
+    acc[1] += (B2K[k - 1] / fact) * term[1];
+    poch = cmul(cmul(poch, [s[0] + 2 * k - 1, s[1]]), [s[0] + 2 * k, s[1]]);
+    fact *= (2 * k + 1) * (2 * k + 2);
+    pw = [pw[0] / (N * N), pw[1] / (N * N)];
+  }
+  return acc;
+}
+function zeta(math, x) {
+  const s = isC(x) ? [x.re, x.im] : typeof x === 'number' ? [x, 0] : null;
+  if (!s) throw new Error('ζ takes a number.');
+  if (s[0] === 1 && s[1] === 0) throw new Error('ζ(1) is a pole: the harmonic series diverges.');
+  if (Math.abs(s[1]) > 1e5) throw new Error('ζ only goes up to |Im s| = 100000 here.');
+  let r;
+  if (s[0] >= 0) {
+    r = zetaEM(s);
+  } else { // reflection: ζ(s) = 2^s π^{s-1} sin(πs/2) Γ(1-s) ζ(1-s)
+    if (s[1] === 0 && s[0] % 2 === 0) return 0; // trivial zeros
+    const S = math.complex(s[0], s[1]);
+    const z1 = zetaEM([1 - s[0], -s[1]]);
+    const f = math.multiply(math.multiply(math.pow(2, S), math.pow(Math.PI, math.subtract(S, 1))),
+      math.multiply(math.sin(math.multiply(S, Math.PI / 2)), math.gamma(math.subtract(1, S))));
+    const v = math.multiply(f, math.complex(z1[0], z1[1]));
+    r = isC(v) ? [v.re, v.im] : [v, 0];
+  }
+  // At a zero (like ½ + 14.1347…i) the sum cancels to rounding noise: call it 0.
+  if (Math.hypot(r[0], r[1]) < 1e-12) return 0;
+  return s[1] === 0 && typeof x === 'number' ? r[0] : clean(math.complex(r[0], r[1]));
+}
+
+/** mathjs with everything that could load code, define things, loop forever or eat memory switched off. */
 export async function getMath() {
   if (M) return M;
-  const { create, all } = await import('mathjs/number');
+  const { create, all } = await import('mathjs');
   const math = create(all);
   const parse = math.parse;
   const derivative = math.derivative;
   const simplify = math.simplify;
+  const add = (a, b) => (typeof a === 'number' && typeof b === 'number' ? a + b : math.add(a, b));
+  const mul = (a, b) => (typeof a === 'number' && typeof b === 'number' ? a * b : math.multiply(a, b));
+  /** The scope mathjs passes to rawArgs functions, as a plain object. */
+  const plain = (scope) => {
+    const base = {};
+    if (scope && typeof scope.keys === 'function' && typeof scope.get === 'function') {
+      const it = scope.keys();
+      for (let r = it.next(); !r.done; r = it.next()) base[r.value] = scope.get(r.value);
+    } else Object.assign(base, scope);
+    return base;
+  };
   // Σ / Π over a range, usable anywhere in an expression (LaTeX \sum/\prod inside other terms).
   // rawArgs: the body arrives unevaluated and is evaluated once per index.
   const bigop = (kind) => {
     const f = (args, _m, scope) => {
       const [body, varNode, loN, hiN] = args;
-      const base = {};
-      if (scope && typeof scope.keys === 'function' && typeof scope.get === 'function') {
-        const it = scope.keys();
-        for (let r = it.next(); !r.done; r = it.next()) base[r.value] = scope.get(r.value);
-      } else Object.assign(base, scope);
+      const base = plain(scope);
       const lo = loN.compile().evaluate(base);
       const hi = hiN.compile().evaluate(base);
       if (!Number.isInteger(lo) || !Number.isInteger(hi)) throw new Error('Sum/product limits have to be whole numbers (infinite ones only work on the outermost sum).');
@@ -32,20 +109,48 @@ export async function getMath() {
       const code = body.compile();
       let acc = kind === 'sum' ? 0 : 1;
       for (let n = lo; n <= hi; n++) {
+        tick();
         const t = code.evaluate({ ...base, [varNode.name]: n });
-        acc = kind === 'sum' ? acc + t : acc * t;
+        acc = kind === 'sum' ? add(acc, t) : mul(acc, t);
       }
       return acc;
     };
     f.rawArgs = true;
     return f;
   };
-  math.import({ sumrange: bigop('sum'), prodrange: bigop('prod') }, { override: true });
+  // ∫ inside an expression (inner integrals of \int\int …): integrated numerically per call.
+  const intrange = (args, _m, scope) => {
+    const [body, varNode, loN, hiN] = args;
+    const base = plain(scope);
+    const lo = loN.compile().evaluate(base);
+    const hi = hiN.compile().evaluate(base);
+    if (typeof lo !== 'number' || typeof hi !== 'number') throw new Error('Integral limits have to be real numbers.');
+    const code = body.compile();
+    return integrate((x) => clean(code.evaluate({ ...base, [varNode.name]: x })), lo, hi, { T: 4, tol: 1e-10 }).value;
+  };
+  intrange.rawArgs = true;
+  const zetaFn = (x) => zeta(math, x);
+  zetaFn.toTex = '\\zeta\\left(${args[0]}\\right)';
+  math.import({ sumrange: bigop('sum'), prodrange: bigop('prod'), intrange, zeta: zetaFn }, { override: true });
+  // Combinatorics that loop over their arguments: cap the sizes.
+  const capped = {};
+  for (const [name, cap] of Object.entries({
+    bernoulli: 2e4, stirlingS2: 2e3, bellNumbers: 2e3, composition: 2e3, catalan: 1e5,
+    permutations: 1e7, combinations: 1e7, combinationsWithRep: 1e7, isPrime: 1e16, factorial: 1e7,
+  })) {
+    const orig = math[name];
+    capped[name] = (...a) => {
+      if (a.some((v) => typeof v === 'number' && Math.abs(v) > cap)) throw new Error(`${name} only goes up to ${cap.toLocaleString('en-US')} here.`);
+      return orig(...a);
+    };
+  }
+  math.import(capped, { override: true });
   const blocked = () => { throw new Error('That function is turned off here.'); };
-  math.import({
-    import: blocked, createUnit: blocked, evaluate: blocked, parse: blocked, simplify: blocked,
-    derivative: blocked, compile: blocked, resolve: blocked, reviver: blocked, rationalize: blocked,
-  }, { override: true });
+  const off = ['import', 'createUnit', 'evaluate', 'parse', 'simplify', 'derivative', 'compile', 'resolve', 'reviver',
+    'rationalize', 'config', 'parser', 'chain', 'zeros', 'ones', 'identity', 'range', 'sparse',
+    'resize', 'reshape', 'random', 'randomInt', 'pickRandom', 'diag', 'kron', 'concat', 'bignumber', 'fraction',
+    'map', 'forEach', 'filter', 'apply', 'matrixFromRows', 'matrixFromColumns', 'matrixFromFunction', 'bigint', 'leafCount'];
+  math.import(Object.fromEntries(off.filter((n) => n in math).map((n) => [n, blocked])), { override: true });
   M = { math, parse, derivative, simplify };
   return M;
 }
@@ -61,6 +166,7 @@ export async function parseExpr(src) {
   const node = parse(s);
   node.traverse((n) => {
     if (n.type === 'AssignmentNode' || n.type === 'FunctionAssignmentNode') throw new Error('No assignments or function definitions, sorry.');
+    if (n.type === 'RangeNode') throw new Error('Ranges like `1:10` are turned off here.');
   });
   return node;
 }
@@ -76,13 +182,20 @@ export function normalise(src) {
     .replace(/\binf(inity)?\b/gi, 'Infinity')
     .replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false')
     .replace(/\bln\s*\(/g, 'log(')
+    .replace(/(\d)j\b/g, '$1i') // Python's 1j
     .trim();
 }
 
 // ---------------------------------------------------------------- formatting
 
-/** A number for display: up to `sig` significant digits, no float noise. */
+/** A number for display: up to `sig` significant digits, no float noise. Complex: a + bi. */
 export function fmt(x, sig = 14) {
+  x = clean(x);
+  if (isC(x)) {
+    const im = Math.abs(x.im) === 1 ? 'i' : `${fmt(Math.abs(x.im), sig)}i`;
+    if (x.re === 0) return `${x.im < 0 ? '-' : ''}${im}`;
+    return `${fmt(x.re, sig)} ${x.im < 0 ? '-' : '+'} ${im}`;
+  }
   if (typeof x !== 'number') return String(x);
   if (Number.isNaN(x)) return 'undefined';
   if (!Number.isFinite(x)) return x > 0 ? '∞' : '-∞';
@@ -93,6 +206,12 @@ export function fmt(x, sig = 14) {
 
 /** Same number as TeX (scientific notation as ×10^n). */
 export function fmtTex(x, sig = 14) {
+  x = clean(x);
+  if (isC(x)) {
+    const im = Math.abs(x.im) === 1 ? 'i' : `${fmtTex(Math.abs(x.im), sig)}\\,i`;
+    if (x.re === 0) return `${x.im < 0 ? '-' : ''}${im}`;
+    return `${fmtTex(x.re, sig)} ${x.im < 0 ? '-' : '+'} ${im}`;
+  }
   const s = fmt(x, sig);
   if (s === '∞') return '\\infty';
   if (s === '-∞') return '-\\infty';
@@ -107,10 +226,10 @@ export function fmtTex(x, sig = 14) {
  * ∫_a^b f. Handles infinite limits and integrable endpoint singularities (like t^-½).
  * Returns { value, error } where error is the change between the last two refinements.
  */
-export function integrate(f, a, b) {
+export function integrate(f, a, b, opts = {}) {
   if (a === b) return { value: 0, error: 0 };
   if (a > b) {
-    const r = integrate(f, b, a);
+    const r = integrate(f, b, a, opts);
     return { value: -r.value, error: r.error };
   }
   // g(u, dLo, dHi): the integrand on [lo, hi], given u and its exact distances to both ends
@@ -122,20 +241,22 @@ export function integrate(f, a, b) {
     g = (u, dLo, dHi) => { const d = dLo * dHi; return f(u / d) * (1 + u * u) / (d * d); };
     lo = -1; hi = 1;
   } else if (b === Infinity) { // split at a+1 so a singularity at a and the tail get their own rule
-    const head = Number.isFinite(a) ? integrate(f, a, a + 1) : { value: 0, error: 0 };
-    const tail = integrate((x) => f(x), a + 1, 'inf');
+    const head = Number.isFinite(a) ? integrate(f, a, a + 1, opts) : { value: 0, error: 0 };
+    const tail = integrate((x) => f(x), a + 1, 'inf', opts);
     return { value: head.value + tail.value, error: head.error + tail.error };
   } else if (b === 'inf') { // x = a + u / (1 - u), u ∈ [0, 1)
     g = (u, dLo, dHi) => f(a + u / dHi) / (dHi * dHi);
     lo = 0; hi = 1;
   } else if (a === -Infinity) {
-    const r = integrate((x) => f(-x), -b, Infinity);
+    const r = integrate((x) => f(-x), -b, Infinity, opts);
     return r;
   }
   const half = (hi - lo) / 2;
   const width = hi - lo;
   const safe = (x, dLo, dHi) => {
+    tick();
     const y = g(x, dLo, dHi);
+    if (typeof y !== 'number') throw new Error('The integrand has to give real numbers.');
     return Number.isFinite(y) ? y : 0; // an endpoint singularity sampled exactly: its weight is ~0 anyway
   };
   // Weights written with E = e^{-2|q|} so nothing overflows: samples reach ~1e-300 from the ends,
@@ -149,7 +270,7 @@ export function integrate(f, a, b) {
     if (!(dist > 0)) return 0;
     return t >= 0 ? w * safe(hi - dist, width - dist, dist) : w * safe(lo + dist, dist, width - dist);
   };
-  const T = 6.2;
+  const T = opts.T ?? 6.2;
   let h = 0.5;
   let sum = term(0);
   for (let t = h; t <= T; t += h) sum += term(t) + term(-t);
@@ -161,7 +282,7 @@ export function integrate(f, a, b) {
     const est = sum * h;
     err = Math.abs(est - prev);
     prev = est;
-    if (level >= 2 && err <= 1e-13 * Math.max(1, Math.abs(est))) break;
+    if (level >= 2 && err <= (opts.tol ?? 1e-13) * Math.max(1, Math.abs(est))) break;
   }
   return { value: prev, error: err };
 }
@@ -247,7 +368,7 @@ export function identify(v, digits = 12) {
     for (const [c, ctex] of CONSTS) {
       // y = (p/q)·c
       const r = y / c;
-      const pq = rational(Math.abs(r));
+      const pq = rational(Math.abs(r), ctex === '' && T.cost === 0 ? 1000 : 64);
       if (pq) {
         const [P, q] = pq;
         const p = Math.sign(r) * P;
@@ -275,7 +396,9 @@ export function identify(v, digits = 12) {
   }
   out.sort((a, b) => a.cost - b.cost);
   // Alternatives only if they're about as simple as the best one (skips e^{1}, 1/(√2/2)…).
-  return out.filter((r, i) => i === 0 || (r.cost <= out[0].cost + 0.75 && !/\{1\}|\{-1\}|\\frac\{1\}\{\\frac/.test(r.tex))).slice(0, 3);
+  const silly = (r) => /\^\{-?1\}|\\frac\{1\}\{-?\\frac|\\sqrt\{1\}|\\ln\\left\(1\\right\)/.test(r.tex); // e^{1}, 1/(96/5)…
+  const good = out.filter((r) => !silly(r));
+  return good.filter((r, i) => i === 0 || r.cost <= good[0].cost + 0.75).slice(0, 3);
 }
 
 /** Significant digits in a typed number ("1.7724538" → 8). */

@@ -2,10 +2,11 @@
 // images (MathJax), with the plain number underneath to copy.
 import { AttachmentBuilder } from 'discord.js';
 import { reply } from '../util.js';
-import { budget, getMath, parseExpr, normalise, integrate, identify, typedDigits, fmt, fmtTex } from '../features/mathcore.js';
+import { startBudget, tick, clean, getMath, parseExpr, normalise, integrate, identify, typedDigits, fmt, fmtTex } from '../features/mathcore.js';
 import { renderTex, THEME } from '../features/mathrender.js';
 import { looksLikeTex, texToTask, texExpr } from '../features/latex.js';
 import { renderPlot } from '../features/plot.js';
+import { extractDefs, defsToTex, expandMacros, userMacros, saveMacros, dropMacros } from '../features/texmacros.js';
 
 const COOLDOWN_MS = 3000;
 const lastUse = new Map();
@@ -32,7 +33,7 @@ function freeVars(math, node) {
   const vars = new Set();
   const bound = new Set();
   node.traverse((n) => {
-    if (n.type === 'FunctionNode' && /^(sum|prod)range$/.test(n.fn?.name) && n.args[1]?.name) bound.add(n.args[1].name);
+    if (n.type === 'FunctionNode' && /^(sum|prod|int)range$/.test(n.fn?.name) && n.args[1]?.name) bound.add(n.args[1].name);
   });
   node.traverse((n, path) => {
     if (n.type === 'SymbolNode' && path !== 'fn' && !(n.name in math && typeof math[n.name] !== 'function')) vars.add(n.name);
@@ -41,8 +42,8 @@ function freeVars(math, node) {
 }
 
 async function num(src) {
-  const v = (await parseExpr(src)).evaluate();
-  if (typeof v !== 'number') throw new Error(`\`${src}\` isn't a number.`);
+  const v = clean((await parseExpr(src)).evaluate());
+  if (typeof v !== 'number') throw new Error(`\`${src}\` isn't a real number.`);
   return v;
 }
 
@@ -58,14 +59,16 @@ async function send(ctx, png, text) {
 
 /** Common wrapper: cooldown, typing, friendly errors. */
 const wrap = (usage, fn) => async (ctx) => {
-  const input = rawArgs(ctx);
+  let input = rawArgs(ctx);
   if (!input || /^help$/i.test(input)) return reply(ctx.msg, 'frost', usage(ctx.prefix), '🧮 Math');
   const wait = (lastUse.get(ctx.msg.author.id) ?? 0) + COOLDOWN_MS - Date.now();
   if (wait > 0) return reply(ctx.msg, 'warn', `One sec, try again in ${Math.ceil(wait / 1000)}s.`);
   lastUse.set(ctx.msg.author.id, Date.now());
-  budget.used = 0;
+  startBudget(6);
   ctx.msg.channel.sendTyping().catch(() => {});
   try {
+    // Saved LaTeX macros (\pder…) work in calc & co. too: expanded before parsing.
+    if (ctx.cmdName !== 'tex' && /\\[a-zA-Z]/.test(input)) input = expandMacros(input, await userMacros(ctx.msg.author.id));
     return await fn(ctx, input);
   } catch (e) {
     const msg = String(e?.message ?? e).replace(/\(char \d+\)/, '').slice(0, 300);
@@ -73,9 +76,23 @@ const wrap = (usage, fn) => async (ctx) => {
   }
 };
 
+/** `=` when the value is surely exact (short decimal, all digits good), otherwise `≈`. */
+const eq = (v, digits) => (digits >= 12 && /^-?\d{1,7}(\.\d{1,5})?$/.test(fmt(v, digits)) ? '=' : '\\approx');
+
+/** Real-valued wrapper around a compiled expression (for integrals, sums, limits). */
+const realFn = (f, v) => (x) => {
+  tick();
+  const y = clean(f.evaluate({ [v]: x }));
+  if (typeof y !== 'number') throw new Error(typeof y === 'object' ? 'This only works for real values, and the expression went complex.' : 'The expression has to give numbers.');
+  return y;
+};
+
+const FLOAT_MAX = '1.8 \\times 10^{308}';
+
 /** A "looks like √π" line for a computed value, if there's a convincing closed form. */
 function closedFormLine(v, digits = 13) {
   if (!Number.isFinite(v) || Number.isInteger(v) || Math.abs(v) > 1e6 || Math.abs(v) < 1e-6 || digits < 8) return null;
+  if (eq(v, digits) === '=') return null; // already exact, like 0.5 or 67
   const [best] = identify(v, digits);
   return best && best.cost < 4.5 ? { tex: `\\textstyle\\approx\\;${best.tex}`, color: THEME.muted, scale: 0.85 } : null;
 }
@@ -86,8 +103,16 @@ async function calc(ctx, input) {
   const lower = input.toLowerCase();
   if (/^(integrate|integral|int)\b/.test(lower)) return integ(ctx, input.replace(/^\S+\s*/, ''));
   if (/^(derive|derivative|diff|d\/d\w)\b/.test(lower)) return derive(ctx, input.replace(/^(derive|derivative|diff)\s*/i, ''));
+  if (/^tree\s*\(\s*[3-9]/i.test(input)) throw new Error('TREE(3) is finite, but so big that no number I could write down even describes how many digits it has.');
+  let m = input.match(/^lim(?:it)?\s+([a-zA-Z]\w*)\s*(?:->|→|to)\s*(\S+?)([+-]?)\s+(.+)$/i)
+    ?? input.match(/^lim(?:it)?\s+(?<b>.+?)\s+as\s+(?<v>[a-zA-Z]\w*)\s*(?:->|→|to)\s*(?<a>\S+?)(?<sd>[+-]?)$/i);
+  if (m) {
+    const [v, at, sd, body] = m.groups ? [m.groups.v, m.groups.a, m.groups.sd, m.groups.b] : [m[1], m[2], m[3], m[4]];
+    return limCore(ctx, { v, at, side: sd === '+' ? 1 : sd === '-' ? -1 : 0, body, tex: null });
+  }
   if (looksLikeTex(input)) {
     const task = texToTask(input);
+    if (task.kind === 'limit') return limCore(ctx, task);
     if (task.kind === 'integral') return integCore(ctx, task);
     if (task.kind === 'derivative') return deriveCore(ctx, task);
     if (task.kind === 'sum' || task.kind === 'prod') return sumCore(ctx, task);
@@ -98,17 +123,108 @@ async function calc(ctx, input) {
 
 /** Evaluates `expr`; shows `tex` (the user's own LaTeX) or the parsed expression. */
 async function evalCore(ctx, expr, tex) {
-  const node = await parseExpr(expr);
+  // A single = is a question ("is ⌊π⌋ = ⌈e⌉?"), not an assignment.
+  const node = await parseExpr(String(expr).replace(/(?<![<>=!:])=(?!=)/g, '=='));
   const { math } = await getMath();
   const vars = freeVars(math, node);
   if (vars.length) throw new Error(`I don't know ${vars.map((n) => `\`${n}\``).join(', ')}. (Use \`${ctx.prefix} plot\` for functions of x.)`);
-  const v = node.evaluate();
+  const v = clean(node.evaluate());
   if (typeof v === 'function') throw new Error('That\'s a function, give it an argument.');
-  const shown = typeof v === 'number' ? fmtTex(v) : `\\text{${String(v).replace(/[{}\\]/g, '')}}`;
-  const lines = [`${tex ?? node.toTex({ parenthesis: 'auto', implicit: 'hide' })} = ${shown}`];
-  const cf = typeof v === 'number' ? closedFormLine(v) : null;
+  const left = tex ?? node.toTex({ parenthesis: 'auto', implicit: 'hide' });
+  if (typeof v === 'boolean') {
+    const lines = [left, { tex: v ? '\\checkmark\\ \\text{true}' : '\\times\\ \\text{false}', color: v ? THEME.curves[1] : THEME.curves[4] }];
+    return send(ctx, await renderTex(lines), `\`${v}\``);
+  }
+  const lines = [];
+  if (typeof v === 'number' && Number.isNaN(v)) {
+    lines.push(`${left} \\text{ is undefined}`);
+  } else if (typeof v === 'number' && !Number.isFinite(v) && !/Infinity/.test(node.toString())) {
+    // Float overflow (or a pole): don't claim it equals ∞.
+    lines.push(`${left} \\;\\text{is too ${v > 0 ? 'big' : 'negative'} for me}`);
+    lines.push({ tex: `\\text{it's past } ${v > 0 ? '' : '-'}${FLOAT_MAX}\\text{, the limit of a float}`, color: THEME.muted, scale: 0.7 });
+  } else {
+    const shown = typeof v === 'number' || v?.isComplex ? fmtTex(v) : `\\text{${String(v).replace(/[{}\\]/g, '')}}`;
+    lines.push(`${left} = ${shown}`);
+    const cf = typeof v === 'number' ? closedFormLine(v) : null;
+    if (cf) lines.push(cf);
+  }
+  const text = typeof v === 'number' && !Number.isFinite(v) && lines.length > 1 ? `overflow, ${v > 0 ? '>' : '<'} ${v > 0 ? '' : '-'}1.8e308` : typeof v === 'number' || v?.isComplex ? fmt(v) : String(v);
+  return send(ctx, await renderTex(lines), `\`${text}\``);
+}
+
+// ---------------------------------------------------------------- limits
+
+async function limCore(ctx, { v, at, side, body, tex }) {
+  const node = await parseExpr(body);
+  const { math } = await getMath();
+  const extra = freeVars(math, node).filter((n) => n !== v);
+  if (extra.length) throw new Error(`I don't know ${extra.map((n) => `\`${n}\``).join(', ')}.`);
+  const F = realFn(node.compile(), v);
+  const a = await num(at);
+  const safeF = (x) => { try { const y = F(x); return Number.isFinite(y) ? y : NaN; } catch (e) { if (/stopped it/.test(e.message)) throw e; return NaN; } };
+  /** One-sided limit by Richardson extrapolation on h = h0/2^k (x → ±∞: x = ±1/h). */
+  const oneSide = (dir) => {
+    const h0 = Number.isFinite(a) ? 0.125 * Math.max(1, Math.abs(a)) : 0.125;
+    const xAt = (h) => (Number.isFinite(a) ? a + dir * h : Math.sign(a) / h);
+    const raw = [];
+    for (let k = 0; k <= 40; k++) raw.push(safeF(xAt(h0 / 2 ** k)));
+    const tail = raw.slice(20).filter(Number.isFinite);
+    // Blowing up: the values keep growing in size with one sign.
+    if (tail.length >= 15 && Math.abs(tail.at(-1)) > 1e8 && tail.slice(1).every((y, k) => Math.abs(y) >= Math.abs(tail[k]) && Math.sign(y) === Math.sign(tail[k]))) {
+      return { value: Math.sign(tail.at(-1)) * Infinity, digits: 14 };
+    }
+    // Error in powers of h (smooth), or of √h / ∛h (like √x at 0): try each, keep the steadiest.
+    let best = null;
+    for (const p of [1, 1 / 2, 1 / 3]) {
+      const T = [];
+      for (let k = 0; k <= 16; k++) {
+        T.push([raw[k]]);
+        for (let j = 1; j <= k; j++) T[k][j] = T[k][j - 1] + (T[k][j - 1] - T[k - 1][j - 1]) / (2 ** (p * j) - 1);
+        for (let j = 1; j <= k; j++) {
+          const d = Math.abs(T[k][j] - T[k - 1][j - 1]) * (p === 1 ? 1 : 1.5);
+          if (Number.isFinite(d) && (!best || d < best.err)) best = { value: T[k][j], err: d };
+        }
+      }
+    }
+    // Late samples all ~0 (x ln x at 0⁺, sin x / x at ∞): the limit is 0, to about 8 digits.
+    const late = raw.slice(30).filter(Number.isFinite);
+    const early = Math.max(1e-300, ...raw.slice(0, 8).filter(Number.isFinite).map(Math.abs));
+    if (late.length >= 8 && late.every((y) => Math.abs(y) < 1e-8 * Math.max(1, early))) return { value: 0, digits: 9 };
+    if (!best || !Number.isFinite(best.value)) return null;
+    // Rounding noise around 0 (√x at 0 lands on 1e-18): it's 0.
+    const scale = Math.max(1, ...raw.slice(0, 17).filter(Number.isFinite).map(Math.abs));
+    if (Math.abs(best.value) <= 1e-9 * scale && best.err <= 1e-6 * scale) return { value: 0, digits: 13 };
+    const rel = best.err / Math.max(1e-300, Math.abs(best.value), 1e-8);
+    if (rel > 1e-5) {
+      const last = raw.slice(28, 36).filter(Number.isFinite);
+      const spread = last.length ? Math.max(...last) - Math.min(...last) : Infinity;
+      if (last.length >= 6 && spread <= 1e-9 * Math.max(1, Math.abs(last.at(-1)))) return { value: last.at(-1), digits: 8 };
+      return null;
+    }
+    return { value: best.value, digits: Math.max(3, Math.min(13, Math.floor(-Math.log10(rel || 1e-15)))) };
+  };
+  const sides = !Number.isFinite(a) ? [oneSide(-1)] : side ? [oneSide(side)] : [oneSide(1), oneSide(-1)];
+  const V = v === 'theta' ? '\\theta' : v;
+  const left = tex ?? `\\lim_{${V} \\to ${await texOf(at)}${side ? `^${side > 0 ? '+' : '-'}` : ''}} ${node.toTex({ parenthesis: 'auto', implicit: 'hide' })}`;
+  let res;
+  if (sides.length === 2) {
+    const [r, l] = sides;
+    if (r && l) {
+      const close = r.value === l.value || Math.abs(r.value - l.value) <= 10 ** -Math.min(r.digits, l.digits) * Math.max(1, Math.abs(r.value));
+      if (!close) {
+        const lines = [`${left} \\text{ doesn't exist}`, { tex: `\\text{from the right } ${fmtTex(r.value, r.digits)}\\text{, from the left } ${fmtTex(l.value, l.digits)}`, color: THEME.muted, scale: 0.75 }];
+        return send(ctx, await renderTex(lines));
+      }
+      res = r.digits >= l.digits ? r : l;
+    } else res = r ?? l; // only one side exists (√x at 0 from the left is complex)
+  } else res = sides[0];
+  if (!res) throw new Error('I couldn\'t pin that limit down: it oscillates, or converges too slowly for me.');
+  const lines = [`${left} ${Number.isFinite(res.value) ? eq(res.value, res.digits) : '='} ${fmtTex(res.value, res.digits)}`];
+  const cf = closedFormLine(res.value, res.digits);
   if (cf) lines.push(cf);
-  return send(ctx, await renderTex(lines), `\`${typeof v === 'number' ? fmt(v) : String(v)}\``);
+  if (sides.length === 2 && !(sides[0] && sides[1])) lines.push({ tex: `\\text{(only from the ${sides[0] ? 'right' : 'left'}; the other side isn't real)}`, color: THEME.muted, scale: 0.7 });
+  if (res.digits < 8) lines.push({ tex: `\\text{(only about ${res.digits} digits are reliable)}`, color: THEME.muted, scale: 0.7 });
+  return send(ctx, await renderTex(lines), `\`${fmt(res.value, res.digits)}\``);
 }
 
 // ---------------------------------------------------------------- integrate
@@ -144,16 +260,18 @@ async function integCore(ctx, { body, lo, hi, v, tex }) {
     throw new Error(`Unknown symbol${vars.length > 2 ? 's' : ''}: ${vars.filter((n) => n !== v).join(', ')}.`);
   }
   const [a, b] = [await num(lo), await num(hi)];
-  const f = node.compile();
-  const fn = (x) => f.evaluate({ [v]: x });
-  const probe = fn(Number.isFinite(a) && Number.isFinite(b) ? (a + b) / 2 + 1e-3 : (Number.isFinite(a) ? a + 1.3 : Number.isFinite(b) ? b - 1.3 : 0.7));
-  if (typeof probe !== 'number') throw new Error('The integrand has to give a real number.');
-  const { value, error } = integrate(fn, a, b);
+  const fn = realFn(node.compile(), v);
+  const nested = /intrange/.test(body);
+  const { value, error } = integrate(fn, a, b, nested ? { tol: 1e-10 } : {});
   if (!Number.isFinite(value)) throw new Error('That integral doesn\'t converge (or blew up numerically).');
-  const rel = error / Math.max(1e-300, Math.abs(value));
+  // A divergent integral keeps growing as samples get closer to the ends: compare with a coarser cut-off.
+  const coarse = nested ? value : integrate(fn, a, b, { T: 4.5 }).value;
+  const drift = Math.abs(value - coarse) / Math.max(1e-300, Math.abs(value), 1e-12);
+  if (drift > 1e-4) throw new Error('That integral diverges (it doesn\'t settle to a value).');
+  const rel = Math.max(error / Math.max(1e-300, Math.abs(value)), drift);
   const digits = Math.max(2, Math.min(14, Math.floor(-Math.log10(rel || 1e-16))));
   const left = tex ?? `\\int_{${await texOf(lo)}}^{${await texOf(hi)}} ${node.toTex({ parenthesis: 'auto', implicit: 'hide' })} \\,\\mathrm{d}${v === 'theta' ? '\\theta' : v}`;
-  const lines = [`${left} \\approx ${fmtTex(value, digits)}`];
+  const lines = [`${left} ${eq(value, digits)} ${fmtTex(value, digits)}`];
   const cf = closedFormLine(value, digits);
   if (cf) lines.push(cf);
   if (digits < 8) lines.push({ tex: `\\text{(only about ${digits} digits are reliable)}`, color: THEME.muted, scale: 0.7 });
@@ -164,18 +282,24 @@ async function integCore(ctx, { body, lo, hi, v, tex }) {
 
 async function sumCore(ctx, { kind, v, lo, hi, body, tex }) {
   const node = await parseExpr(body);
+  const { math } = await getMath();
   const f = node.compile();
-  const term = (n) => f.evaluate({ [v]: n });
   const a = await num(lo);
   const b = await num(hi);
+  if (b === Infinity && !/Infinity/.test(hi)) throw new Error(`The upper limit is past ${'1.8×10^308'}, the largest float, so it's ∞ for me.`);
   if (!Number.isInteger(a) || !(Number.isInteger(b) || b === Infinity)) throw new Error('Sum limits have to be whole numbers (or ∞).');
+  const term = b === Infinity ? realFn(f, v) : (n) => { tick(); return f.evaluate({ [v]: n }); };
   let value;
   let digits = 14;
   if (b !== Infinity) {
-    if (b - a > 1e6) throw new Error('That\'s more than a million terms.');
-    budget.used += b - a + 1;
+    if (b - a > 3e6) throw new Error(`That's ${fmt(b - a + 1)} terms, more than the 3 million I'll do.`);
     value = kind === 'sum' ? 0 : 1;
-    for (let n = a; n <= b; n++) value = kind === 'sum' ? value + term(n) : value * term(n);
+    for (let n = a; n <= b; n++) {
+      const t = term(n);
+      if (typeof t === 'number' && typeof value === 'number') value = kind === 'sum' ? value + t : value * t;
+      else value = kind === 'sum' ? math.add(value, t) : math.multiply(value, t);
+    }
+    value = clean(value);
   } else {
     if (kind === 'prod') throw new Error('Infinite products aren\'t supported, only finite ones.');
     // Add terms directly, then estimate the tail with ∫_{N+½}^∞ (very accurate for smooth terms);
@@ -210,7 +334,7 @@ async function sumCore(ctx, { kind, v, lo, hi, body, tex }) {
     digits = Math.max(2, Math.min(13, Math.floor(-Math.log10(diff || 1e-15))));
     if (!Number.isFinite(value)) throw new Error('That sum doesn\'t converge.');
   }
-  const lines = [`${tex} ${b === Infinity ? '\\approx' : '='} ${fmtTex(value, digits)}`];
+  const lines = [`${tex} ${b === Infinity ? eq(value, digits) : '='} ${fmtTex(value, digits)}`];
   const cf = closedFormLine(value, digits);
   if (cf) lines.push(cf);
   if (digits < 8) lines.push({ tex: `\\text{(only about ${digits} digits are reliable)}`, color: THEME.muted, scale: 0.7 });
@@ -352,20 +476,70 @@ function textMode(s) {
   return out;
 }
 
+// Commands that only make sense in text: their presence (or plain prose, or emoji) means text mode.
+const TEXT_ONLY = /\\(Huge|huge|LARGE|Large|large|normalsize|small|footnotesize|scriptsize|tiny|textbf|textit|textsc|textsf|texttt|textmd|textup|emph|par|newline)(?![a-zA-Z])/;
+const EMOJI = /(\p{Extended_Pictographic}(\uFE0F|\u200D\p{Extended_Pictographic})*)/gu;
+
+async function macroCmd(ctx, sub, rest) {
+  const me = ctx.msg.author.id;
+  const p = ctx.prefix;
+  if (/^macros?$/i.test(sub) && !rest) {
+    const defs = await userMacros(me);
+    if (!defs.length) return reply(ctx.msg, 'frost', `No saved macros yet. Save one with\n\`${p} tex def \\pder[2]{\\frac{\\partial #1}{\\partial #2}}\``, '🧮 Your macros');
+    const list = defs.map((d) => `\`\\${d.name}${d.n ? `[${d.n}]` : ''}${d.opt != null ? `[${d.opt}]` : ''}{${d.body}}\``).join('\n');
+    return reply(ctx.msg, 'frost', `${list.slice(0, 3800)}\n-# Used in \`${p} tex\` and \`${p} calc\` · \`${p} tex undef \\name\` removes one`, `🧮 Your macros (${defs.length})`);
+  }
+  if (/^undef$/i.test(sub)) {
+    const names = /^(all|\*)$/i.test(rest) ? ['*'] : rest.split(/[\s,]+/).map((n) => n.replace(/^\\/, '')).filter((n) => /^[a-zA-Z]+$/.test(n));
+    if (!names.length) throw new Error(`Which one? \`${p} tex undef \\pder\` (or \`undef all\`).`);
+    const n = await dropMacros(me, names);
+    return reply(ctx.msg, n ? 'ok' : 'warn', n ? `Removed ${n} macro${n === 1 ? '' : 's'}.` : 'You have no macro by that name.');
+  }
+  // def: `\pder[2]{…}` or a full \newcommand / \def / \DeclareMathOperator
+  const src = /^\\(newcommand|renewcommand|providecommand|def|DeclareMathOperator)(?![a-zA-Z])/.test(rest) ? rest : `\\newcommand${rest}`;
+  const { defs, rest: left } = extractDefs(src);
+  if (!defs.length || left.trim()) throw new Error(`Write it like \`${p} tex def \\pder[2]{\\frac{\\partial #1}{\\partial #2}}\`.`);
+  // Make sure it typesets before keeping it.
+  const sample = defs.map((d) => `\\${d.name}${'{x}'.repeat(d.n - (d.opt != null ? 1 : 0))}`).join(',\\ ');
+  const png = await renderTex([`${defsToTex(defs)}${sample}`]);
+  await saveMacros(me, defs);
+  return send(ctx, png, `Saved ${defs.map((d) => `\`\\${d.name}\``).join(', ')}. ${defs.length === 1 ? 'It works' : 'They work'} in \`${p} tex\` and \`${p} calc\`.`);
+}
+
 async function tex(ctx, input) {
+  const sub = input.match(/^(def|define|undef|macros?)\b\s*/i);
+  if (sub) return macroCmd(ctx, sub[1].toLowerCase().replace('define', 'def'), input.slice(sub[0].length).trim());
   const src = input
     .replace(/^```(?:latex|tex)?\s*|\s*```$/g, '')
     .replace(/^\$\$([\s\S]*)\$\$$/, '$1').replace(/^\$([\s\S]*)\$$/, '$1')
     .replace(/^\\\[([\s\S]*)\\\]$/, '$1').replace(/^\\\(([\s\S]*)\\\)$/, '$1')
     .trim();
   if (src.length > 1500) throw new Error('Keep it under 1500 characters.');
-  // `$` inside the input (not just around it) = text mode, like a LaTeX document: math goes in $…$.
-  let text = src.replace(/\\begin\{math\}|\\\(/g, '$').replace(/\\end\{math\}|\\\)/g, '$');
+  // MathML (<math>…</math>) and AsciiMath (sum_(i=1)^n …) go to their own input readers.
+  if (/^<math[\s>]/i.test(src)) return send(ctx, await renderTex([{ tex: src, format: 'mathml' }]));
+  const ascii = src.match(/^(?:am|ascii|asciimath)\s+([\s\S]+)$/i);
+  if (ascii || (!/\\/.test(src) && /[_^]\(/.test(src))) return send(ctx, await renderTex([{ tex: ascii ? ascii[1] : src, format: 'asciimath' }]));
+
+  // Definitions (saved + typed here) go in front of every line; they're forgotten after each render.
+  const inline = extractDefs(src);
+  const defs = defsToTex([...(await userMacros(ctx.msg.author.id)), ...inline.defs]);
+  const body = inline.rest.replace(/^\s*(\\\\\s*)+/, '').trim();
+  if (!body) throw new Error('Defined, but there\'s nothing to draw. (`tex def …` saves macros for later.)');
+
+  // Text mode, like a LaTeX document: `$` inside the input, text-only commands, emoji or plain words.
+  let text = body.replace(/\\begin\{math\}|\\\(/g, '$').replace(/\\end\{math\}|\\\)/g, '$');
   let dollars = (text.match(/(?<!\\)\$/g) ?? []).length;
   if (dollars % 2 && text.startsWith('$')) { text = text.slice(1); dollars--; } // a stray opening $
-  if (dollars) return send(ctx, await renderTex([`\\text{${textMode(text)}}`]));
-  const lines = src.split(/\\\\\s*\n|\n{2,}/).map((l) => l.trim()).filter(Boolean).slice(0, 12);
-  return send(ctx, await renderTex(lines.length > 1 && !/\\begin\{/.test(src) ? lines : [src]));
+  const prose = !/[\\^_{}=+*/<>|]/.test(text) && /[a-zA-Z]{3,}\s+\S/.test(text);
+  if (dollars || TEXT_ONLY.test(text) || prose || EMOJI.test(text)) {
+    EMOJI.lastIndex = 0;
+    const rows = text.split(/\\\\|\n{2,}/).map((l) => l.trim()).filter(Boolean).slice(0, 12);
+    // Emoji are wider than MathJax thinks: give each some room so the next word doesn't overlap it.
+    const lines = rows.map((r) => `${defs}\\text{${textMode(r.replace(/\n/g, ' ')).replace(EMOJI, '$1$\\mkern12mu$')}}`);
+    return send(ctx, await renderTex(lines));
+  }
+  const lines = body.split(/\\\\\s*\n|\n{2,}/).map((l) => l.trim()).filter(Boolean).slice(0, 12);
+  return send(ctx, await renderTex((lines.length > 1 && !/\\begin\{/.test(body) ? lines : [body]).map((l) => defs + l)));
 }
 
 // ---------------------------------------------------------------- registry
@@ -374,7 +548,8 @@ const U = {
   calc: (p) => [
     `\`${p} calc gamma(0.5)^2\` · \`${p} calc 2^64\` · \`${p} calc sqrt(2) * e^(i*pi)\``,
     'Functions: sin cos tan asin… log (natural) log10 sqrt cbrt exp gamma factorial nCr… Constants: pi e tau phi',
-    `Also \`${p} calc integrate …\` and \`${p} calc derive …\`. If the answer looks like a known constant it says so.`,
+    `LaTeX works: \`${p} calc \\lim_{x\\to 0} \\frac{\\sin x}{x}\` · \`${p} calc \\int_0^1 \\int_0^x xy\\,dy\\,dx\` · \`${p} calc \\zeta(\\tfrac12 + 14.1347i)\` · \`${p} calc \\lfloor\\pi\\rfloor = \\lceil e\\rceil\``,
+    `Complex numbers (i), comparisons (= < ≤), limits, sums/products and double integrals. Stops after ${6} seconds. Also \`${p} calc integrate …\` and \`${p} calc derive …\`.`,
   ].join('\n'),
   integrate: (p) => [
     `\`${p} integrate t^-0.5 * e^-t dt from 0 to inf\` → √π`,
@@ -391,7 +566,11 @@ const U = {
     `\`${p} plot tan(x) x=-5..5 y=-5..5\` · \`${p} plot r = 1 + cos(theta)\` · \`${p} plot (cos(3t), sin(2t))\``,
     'Up to 6 curves, separated by commas. Default window x=-10..10, y fits the curves.',
   ].join('\n'),
-  tex: (p) => `\`${p} tex \\Gamma(\\tfrac12) = \\int_0^\\infty t^{-1/2} e^{-t}\\,dt\`\nPlain TeX, \`$…$\` or a \`\`\`latex block. Blank lines start a new row.`,
+  tex: (p) => [
+    `\`${p} tex \\Gamma(\\tfrac12) = \\int_0^\\infty t^{-1/2} e^{-t}\\,dt\` · \`${p} tex banana for scale \\Huge meow\``,
+    'Math by default; text when there\'s `$…$`, \\textbf/\\Huge-style commands or just words. Blank lines start a new row. MathML (`<math>…`) and AsciiMath (`am sum_(i=1)^n i`) work too.',
+    `Macros: \`${p} tex def \\pder[2]{\\frac{\\partial #1}{\\partial #2}}\` saves one for you (works in calc too) · \`${p} tex macros\` · \`${p} tex undef \\pder\``,
+  ].join('\n'),
 };
 
 const cmd = (name, aliases, desc, usage, fn) => ({

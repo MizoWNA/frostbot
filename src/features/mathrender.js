@@ -35,20 +35,44 @@ async function mathjax() {
       macros: {
         textcircled: ['\\enclose{circle}{\\kern2mu\\text{#1}\\kern2mu}', 1],
         raisebox: ['\\raise{#1}{\\text{#2}}', 2],
-        LaTeX: '\mathrm{L\kern-.3em{\small A}\kern-.1em T\kern-.15em E\kern-.1em X}',
-        TeX: '\mathrm{T\kern-.15em E\kern-.1em X}',
+        // (String.raw: in a plain string '\\k' is just 'k', which is what squished the old logos)
+        TeX: String.raw`\mathrm{T\kern-.1667em\lower.5ex{E}\kern-.125em X}`,
+        LaTeX: String.raw`\mathrm{L\kern-.36em\raise.21em{\scriptstyle A}\kern-.15em T\kern-.1667em\lower.5ex{E}\kern-.125em X}`,
       },
     }),
     OutputJax: new SVG({ fontCache: 'none' }),
   });
-  mj = { doc, adaptor };
+  // \newcommand & co. land in global maps that outlive a render: empty them before each one, so
+  // nobody's definitions (or a \renewcommand\frac) leak into the next person's formula.
+  const handlers = (Array.isArray(doc.inputJax) ? doc.inputJax[0] : doc.inputJax).parseOptions.handlers;
+  const userMaps = ['new-Command', 'new-Environment', 'new-Delimiter'].map((n) => handlers.retrieve(n)).filter(Boolean);
+  const reset = () => { for (const m of userMaps) m.map?.clear?.(); };
+  // MathML and AsciiMath input, made on first use.
+  const other = {};
+  const docFor = async (format) => {
+    if (format === 'tex') return doc;
+    if (other[format]) return other[format];
+    const InputJax = format === 'mathml'
+      ? new (await import('mathjax-full/js/input/mathml.js')).MathML()
+      : new (await import('mathjax-full/js/input/asciimath.js')).AsciiMath({});
+    other[format] = MJ.document('', { InputJax, OutputJax: new SVG({ fontCache: 'none' }) });
+    return other[format];
+  };
+  mj = { doc, adaptor, reset, docFor };
   return mj;
 }
 
 /** TeX → standalone SVG string (white-ish ink), plus its size in px at `px` per ex. */
-async function texToSvg(tex, { display = true, color = THEME.text, exPx = 9 } = {}) {
-  const { doc, adaptor } = await mathjax();
-  const node = doc.convert(tex, { display, em: exPx * 2, ex: exPx, containerWidth: 2000 });
+async function texToSvg(tex, { display = true, color = THEME.text, exPx = 9, format = 'tex' } = {}) {
+  const { adaptor, reset, docFor } = await mathjax();
+  const doc = await docFor(format);
+  reset();
+  let node;
+  try {
+    node = doc.convert(tex, { display, em: exPx * 2, ex: exPx, containerWidth: 2000 });
+  } finally {
+    reset();
+  }
   let svg = adaptor.innerHTML(node);
   if (/data-mjx-error|merror/.test(svg)) {
     const msg = svg.match(/data-mjx-error="([^"]+)"/)?.[1] ?? 'TeX error';
@@ -75,7 +99,7 @@ export async function renderTex(lines, { pad = 36, gap = 18, minWidth = 0 } = {}
   const items = [];
   for (const l of lines) {
     const o = typeof l === 'string' ? { tex: l } : l;
-    const { svg, w, h } = await texToSvg(o.tex, { color: o.color ?? THEME.text, exPx: 9 * (o.scale ?? 1) * 2 });
+    const { svg, w, h } = await texToSvg(o.tex, { color: o.color ?? THEME.text, exPx: 9 * (o.scale ?? 1) * 2, format: o.format });
     items.push({ img: await loadImage(Buffer.from(svg)), w, h });
   }
   const maxW = Math.min(4000, Math.max(minWidth, ...items.map((i) => i.w)));

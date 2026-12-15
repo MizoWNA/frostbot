@@ -95,12 +95,12 @@ const EXAMPLES = {
   backup: ['backup', 'backup txt'],
   hof: ['hof  (as a reply to the message)', 'hof https://discord.com/channels/…'],
   hos: ['hos  (as a reply to the message)'],
-  calc: ['calc gamma(0.5)', 'calc 2^10 / 3'],
+  calc: ['calc gamma(0.5)', 'calc \\lim_{x\\to 0} \\frac{\\sin x}{x}', 'calc \\sqrt{-1}'],
   integrate: ['integrate t^-0.5 * e^-t dt from 0 to inf', 'integrate sin(x)/x, 0, pi'],
   derive: ['derive x^2 sin(x)', 'derive x^y wrt y'],
   identify: ['identify 1.7724538'],
   plot: ['plot sin(x), cos(x) x=-2pi..2pi', 'plot r = 1 + cos(theta)', 'plot (cos(3t), sin(2t))'],
-  tex: ['tex \\int_0^1 x^2\\,dx = \\tfrac13'],
+  tex: ['tex \\int_0^1 x^2\\,dx = \\tfrac13', 'tex def \\pder[2]{\\frac{\\partial #1}{\\partial #2}}'],
   todo: ['todo add add /sethome cooldown to help', 'todo done 3', 'todo done 2 5 7', 'todo edit 4 fix the news bar colours'],
 };
 

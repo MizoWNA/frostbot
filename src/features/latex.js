@@ -1,14 +1,22 @@
 // LaTeX → math for `calc` & co: `\int_0^1 x\,dx`, `\frac{d}{dx} x^2`, `\sum_{n=1}^\infty 1/n^2`,
 // or plain LaTeX expressions (\frac, \sqrt, \binom, \cdot, \left|…\right|, \sin^2 x, Greek…).
 
-const FUNCS = new Set(['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'exp', 'ln', 'log', 'Gamma', 'gamma', 'zeta', 'erf', 'sgn', 'max', 'min', 'gcd', 'lcm']);
-const RENAME = { ln: 'log', arcsin: 'asin', arccos: 'acos', arctan: 'atan', Gamma: 'gamma', sgn: 'sign' };
+const FUNCS = new Set(['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'exp', 'ln', 'log', 'Gamma', 'zeta', 'Re', 'Im', 'arg', 'erf', 'sgn', 'max', 'min', 'gcd', 'lcm']);
+const RENAME = { ln: 'log', arcsin: 'asin', arccos: 'acos', arctan: 'atan', Gamma: 'gamma', sgn: 'sign', Re: 're', Im: 'im' };
 const WORDS = {
   cdot: '*', times: '*', div: '/', pi: 'pi', infty: 'Infinity', infin: 'Infinity', tau: 'tau', varphi: 'phi', phi: 'phi',
   e: 'e', mathrm: '', mathit: '', text: '', operatorname: '', displaystyle: ' ', textstyle: ' ', ',': ' ', ';': ' ', '!': '',
   ':': ' ', quad: ' ', qquad: ' ', ' ': ' ', left: '', right: '', big: '', Big: '', bigg: '', Bigg: '', lfloor: 'floor(', rfloor: ')',
   lceil: 'ceil(', rceil: ')', '{': '(', '}': ')', lbrace: '(', rbrace: ')', dots: '', ldots: '', cdots: '',
+  gamma: '(0.5772156649015329)', // Euler–Mascheroni (\Gamma is the function)
+  imath: 'i', jmath: 'i', leq: '<=', le: '<=', geq: '>=', ge: '>=', neq: '!=', ne: '!=', lt: '<', gt: '>', approx: '==', equiv: '==',
 };
+
+// Letter runs mathjs should see as one name; anything else is split (`xy` = x·y, like LaTeX).
+const KNOWN = new Set(['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'exp', 'log',
+  'log10', 'log2', 'sqrt', 'cbrt', 'abs', 'floor', 'ceil', 'round', 'sign', 'gamma', 'zeta', 'erf', 'max', 'min', 'gcd', 'lcm',
+  'mod', 'pi', 'tau', 'phi', 'Infinity', 'inf', 'true', 'false', 'factorial', 'nthRoot', 'combinations', 'permutations', 're',
+  'im', 'arg', 'conj', 'sumrange', 'prodrange', 'intrange', 'theta', 'and', 'or', 'not', 'xor', 'lgamma', 'isPrime']);
 
 /** Looks like LaTeX rather than calculator syntax. */
 export const looksLikeTex = (s) => /\\[a-zA-Z]|^\$|[_^]\{/.test(String(s).trim());
@@ -86,9 +94,18 @@ export function texExpr(src) {
         const [a, k] = atom(s, i);
         i = k;
         const w = a.trim();
-        if (FUNCS.has(w)) { const r = fn(w, s, i); out += r[0]; i = r[1]; } else out += ` ${w === 'd' ? 'd' : texExpr(w)} `;
-      } else if (name === 'sum' || name === 'prod') { // Σ/Π inside an expression
+        if (FUNCS.has(w)) { const r = fn(w, s, i); out += (/[\w)]$/.test(out) ? ' ' : '') + r[0]; i = r[1]; } else out += ` ${w === 'd' ? 'd' : texExpr(w)} `;
+      } else if (name === 'int') { // ∫ inside an expression (the inner ones of \int\int … dy dx)
         const { lo, hi, i: k } = limits(s, i);
+        if (lo == null || hi == null) throw new Error('Inner integrals need limits too, e.g. `\\int_0^x`.');
+        const [seg, l] = toClose(s, k);
+        const { body, vars } = differentials(seg);
+        const v = vars.pop();
+        if (!v) throw new Error('Each integral needs its own d-variable at the end, e.g. `\\int_0^1 \\int_0^x xy\\,dy\\,dx`.');
+        out += ` intrange(${texExpr(body + vars.map((d) => ` d${d}`).join('')) || '1'}, ${v}, ${texExpr(lo)}, ${texExpr(hi)}) `;
+        i = l;
+      } else if (name === 'sum' || name === 'prod') { // Σ/Π inside an expression
+        const { lo, hi, i: k } = limits(s, i, true);
         const m = lo?.match(/^\s*\\?([a-zA-Z]+)\s*=\s*(.+)$/);
         if (!m || hi == null) throw new Error(`Write it like \`\\${name}_{n=1}^{10} …\`.`);
         const [body, l] = term(s, k);
@@ -96,7 +113,7 @@ export function texExpr(src) {
         i = l;
       } else if (FUNCS.has(name)) {
         const r = fn(name, s, i);
-        out += r[0];
+        out += (/[\w)]$/.test(out) ? ' ' : '') + r[0];
         i = r[1];
       } else if (name in WORDS) {
         out += WORDS[name] && /^\w+$/.test(WORDS[name]) ? ` ${WORDS[name]} ` : WORDS[name];
@@ -105,6 +122,10 @@ export function texExpr(src) {
       }
     } else if (c === '^') {
       const [a, k] = atom(s, i + 1);
+      if (/^\d$/.test(a) && /^\d/.test(s.slice(k))) {
+        const digits = a + s.slice(k).match(/^\d+/)[0];
+        throw new Error(`In LaTeX \`^${digits}\` only raises to the ${a} (it's ^${a} followed by ${digits.slice(1)}). Write \`^{${digits}}\`.`);
+      }
       out += `^(${texExpr(a)})`;
       i = k;
     } else if (c === '_') { // x_1 → x_1, x_{12} → x_12
@@ -117,12 +138,21 @@ export function texExpr(src) {
     } else if (c === '}') {
       out += ')';
       i++;
+    } else if (/[a-zA-Z]/.test(c)) {
+      const run = s.slice(i).match(/^[a-zA-Z]+\d*/)[0];
+      const word = run.match(/^[a-zA-Z]+/)[0];
+      const call = /^\s*\(/.test(s.slice(i + word.length));
+      if (KNOWN.has(word) || (call && word.length > 1)) out += (/[\w)]$/.test(out) ? ' ' : '') + run;
+      else out += (/[a-zA-Z_)]$/.test(out) ? ' ' : '') + word.split('').join(' ') + run.slice(word.length);
+      i += run.length;
     } else {
       out += c;
       i++;
     }
   }
-  return out.replace(/\s+/g, ' ').trim();
+  // `x(1+x)` would be a call to a function x: one-letter names before ( are products.
+  return out.replace(/(^|[^\w.])([a-zA-Z](?:_\w+)?)\s*\(/g, (m, pre, v) => (v === 'e' || v === 'i' || /^[a-zA-Z]$/.test(v) ? `${pre}${v}*(` : m))
+    .replace(/\s+/g, ' ').trim();
 }
 
 /** `\sin^2 x` → (sin(x))^(2); `\sin(x)`; `\log_2 x` → log(x, 2). */
@@ -168,15 +198,43 @@ function term(s, i) {
   return [s.slice(i, j), j];
 }
 
-/** Reads `_x^y` / `^y_x` limits after \int, \sum, \prod. */
-function limits(s, i) {
+/** Reads `_x^y` / `^y_x` limits after \int, \sum, \prod (`bare`: also `\prod{i=1}^n`). */
+function limits(s, i, bare = false) {
   let lo = null;
   let hi = null;
+  while (s[i] === ' ') i++;
+  if (bare && s[i] === '{') {
+    const [a, k] = atom(s, i);
+    if (/=/.test(a)) { lo = a; i = k; }
+  }
   for (;;) {
     while (s[i] === ' ') i++;
     if (s[i] === '_') { const [a, k] = atom(s, i + 1); lo = a; i = k; } else if (s[i] === '^') { const [a, k] = atom(s, i + 1); hi = a; i = k; } else break;
   }
   return { lo, hi, i };
+}
+
+/** From i to the closing bracket of the group we're in (or the end). */
+function toClose(s, i) {
+  let d = 0;
+  let j = i;
+  for (; j < s.length; j++) {
+    if ('({['.includes(s[j])) d++;
+    else if (')}]'.includes(s[j])) { if (d === 0) break; d--; } else if (d === 0 && s.slice(j).startsWith('\\right')) break;
+  }
+  return [s.slice(i, j), j];
+}
+
+const DIFF = /(?:\\[,;!:]|\s|\\cdot)*(?:\\mathrm\s*\{\s*d\s*\}|\\mathrm\s+d|\\operatorname\{d\}|d)\s*(\\[a-zA-Z]+|[a-zA-Z])\s*$/;
+/** Trailing differentials: `xy\,dy\,dx` → { body: 'xy', vars: ['y', 'x'] } (dydx works too). */
+function differentials(seg) {
+  let body = seg.trimEnd();
+  const vars = [];
+  for (let m = body.match(DIFF); m; m = body.match(DIFF)) {
+    vars.unshift(m[1].replace(/^\\/, ''));
+    body = body.slice(0, m.index).trimEnd();
+  }
+  return { body, vars };
 }
 
 /**
@@ -189,19 +247,29 @@ export function texToTask(src) {
   if (/^\\int(?![a-zA-Z])/.test(s)) {
     const { lo, hi, i } = limits(s, s.match(/^\\int/)[0].length);
     if (lo == null || hi == null) throw new Error('Give the integral limits, e.g. `\\int_0^1 x\\,dx`.');
-    const rest = s.slice(i);
-    const d = rest.match(/(?:\\[,;!:]|\s|\\cdot)*\\?(?:mathrm\{d\}|operatorname\{d\}|\bd)\s*\\?([a-zA-Z]+)\s*$/);
-    if (!d) throw new Error('End the integral with the variable, e.g. `\\,dx`.');
-    const v = d[1] === 'theta' ? 'theta' : d[1];
-    let body = rest.slice(0, d.index).trim();
+    const { body, vars } = differentials(s.slice(i));
+    const v = vars.pop();
+    if (!v) throw new Error('End the integral with the variable, e.g. `\\,dx`.');
     // \int_0^1 \frac{dx}{1+x^2}: the dx sits inside the fraction
-    return { kind: 'integral', lo: texExpr(lo), hi: texExpr(hi), body: texExpr(body || '1'), v, tex: s };
+    const inner = body + vars.map((d) => ` d${d}`).join('');
+    return { kind: 'integral', lo: texExpr(lo), hi: texExpr(hi), body: texExpr(inner.trim() || '1'), v, tex: s };
+  }
+  const lim = s.match(/^\\lim(?![a-zA-Z])/);
+  if (lim) {
+    const { lo, i } = limits(s, lim[0].length);
+    const m = lo?.match(/^\s*\\?([a-zA-Z]+)\s*(?:\\to|\\rightarrow|->|\\longrightarrow)\s*(.+?)\s*$/);
+    if (!m) throw new Error('Write it like `\\lim_{x \\to 0} \\frac{\\sin x}{x}`.');
+    let at = m[2];
+    let side = 0;
+    const sm = at.match(/\^\s*\{?\s*([+-])\s*\}?$/);
+    if (sm) { side = sm[1] === '+' ? 1 : -1; at = at.slice(0, sm.index); }
+    return { kind: 'limit', v: m[1], at: texExpr(at), side, body: texExpr(s.slice(i)), tex: s };
   }
   const der = s.match(/^\\[dt]?frac\s*\{\s*(?:\\mathrm\{d\}|d)\s*\}\s*\{\s*(?:\\mathrm\{d\}|d)\s*\\?([a-zA-Z]+)\s*\}\s*(.*)$/);
   if (der) return { kind: 'derivative', v: der[1], body: texExpr(der[2].replace(/^\\left\s*[[(]|\\right\s*[\])]$/g, '')), tex: s };
   const big = s.match(/^\\(sum|prod)(?![a-zA-Z])/);
   if (big) {
-    const { lo, hi, i } = limits(s, big[0].length);
+    const { lo, hi, i } = limits(s, big[0].length, true);
     const m = lo?.match(/^\s*\\?([a-zA-Z]+)\s*=\s*(.+)$/);
     if (!m || hi == null) throw new Error(`Write it like \`\\${big[1]}_{n=1}^{10} …\`.`);
     return { kind: big[1], v: m[1], lo: texExpr(m[2]), hi: texExpr(hi), body: texExpr(s.slice(i)), tex: s };

@@ -374,3 +374,14 @@ do $$ begin
     grant select, update (done_at) on frostbot.mc_bans to matchbox_plugin;
   end if;
 end $$;
+
+-- LaTeX macros people save for `frst tex` / `frst calc` (`frst tex def \pder[2]{…}`), per user.
+create table if not exists frostbot.tex_macros (
+  user_id    text not null,
+  name       text not null,
+  nargs      integer not null default 0,
+  opt        text,
+  body       text not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, name)
+);
