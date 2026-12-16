@@ -9,8 +9,8 @@ for (const f of ['Figtree-Medium', 'Figtree-SemiBold', 'Figtree-Bold', 'Figtree-
 for (const f of ['NotoSans-Regular', 'NotoSansSymbols-Regular', 'NotoSansSymbols2-Regular', 'NotoSansMath-Regular']) {
   GlobalFonts.registerFromPath(`${FONT_DIR}${f}.ttf`);
 }
-const FAMILY = 'Figtree, "Noto Sans", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Math"';
-const font = (weight, size, style = '') => `${style} ${weight} ${size}px ${FAMILY}`.trim();
+export const FAMILY = 'Figtree, "Noto Sans", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Math"';
+export const font = (weight, size, style = '') => `${style} ${weight} ${size}px ${FAMILY}`.trim();
 
 const W = 1200;
 const H = 600;
@@ -38,7 +38,7 @@ const EMOJI_RE = /<a?:\w+:(\d+)>|\p{RI}\p{RI}|[#*0-9]\uFE0F?\u20E3|\p{Extended_P
 const emojiCache = new Map(); // url → Image | null
 
 /** Downloads and decodes a picture, giving up after 5 s (null on any failure). */
-async function fetchImage(url) {
+export async function fetchImage(url) {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
@@ -64,7 +64,7 @@ async function emojiImage(url) {
  * Swaps every emoji in `strs` for a private-use character and loads its picture.
  * Returns the swapped strings and a map placeholder → Image (null if it couldn't load).
  */
-async function prepareEmoji(strs) {
+export async function prepareEmoji(strs) {
   const em = new Map();
   const byKey = new Map();
   let next = 0xE000;
@@ -84,7 +84,7 @@ const fontPx = (ctx) => Number(ctx.font.match(/(\d+)px/)?.[1] ?? 16);
 const PH = /[\uE000-\uF8FF]/;
 
 /** Width of `s` in the current font, counting emoji placeholders as square images. */
-function measure(ctx, s, em) {
+export function measure(ctx, s, em) {
   const size = fontPx(ctx);
   let w = 0;
   for (const part of s.split(/([\uE000-\uF8FF])/)) {
@@ -95,7 +95,7 @@ function measure(ctx, s, em) {
 }
 
 /** fillText that draws emoji placeholders as their pictures. */
-function draw(ctx, s, x, y, em, align = 'left') {
+export function draw(ctx, s, x, y, em, align = 'left') {
   const size = fontPx(ctx);
   const saved = ctx.textAlign;
   ctx.textAlign = 'left';
@@ -116,7 +116,7 @@ function draw(ctx, s, x, y, em, align = 'left') {
 // ---------------------------------------------------------------- layout
 
 /** Word-wraps `text` to `width`, honouring line breaks and splitting over-long words. */
-function wrap(ctx, text, width, em) {
+export function wrap(ctx, text, width, em) {
   const m = (t) => measure(ctx, t, em);
   const lines = [];
   for (const para of text.split('\n')) {

@@ -121,6 +121,14 @@ export async function importEngauge(guildId, token, log = () => {}) {
     if (list.length < 50 || list.every((m) => !Number(m.messages ?? m.messageCount ?? 0))) break;
   }
   if (!counts.size) throw new Error('Engauge returned no message counts.');
+  return importTotals(counts);
+}
+
+/**
+ * Stores pre-nuke counts from another bot's all-time totals (Map user id → total). That bot kept
+ * counting after the nuke, so prenuke = its total − what we counted (never below 0), fixed now.
+ */
+export async function importTotals(counts) {
   const ours = new Map((await sql`select discord_id, sum(discord)::int as n from frostbot.msg_counts group by discord_id`).map((r) => [r.discord_id, r.n]));
   const rows = [...counts].map(([discord_id, total]) => ({
     discord_id, engauge_total: total, ours_at_import: ours.get(discord_id) ?? 0, prenuke: Math.max(0, total - (ours.get(discord_id) ?? 0)),
@@ -362,3 +370,24 @@ export function initFrostboard(client) {
 }
 
 export const flushMessageCounts = flushCounts;
+
+/** One member's message stats for the profile card: totals, all-time rank and the last 30 days. */
+export async function memberStats(discordId) {
+  const board = await messageBoard('all', 100_000);
+  const idx = board.findIndex((r) => r.discord_id === discordId);
+  const mine = idx >= 0 ? board[idx] : null;
+  const [w] = await sql`select coalesce(sum(discord + mc) filter (where day >= (now() at time zone 'utc')::date - 6), 0)::int as week,
+                               coalesce(sum(discord + mc) filter (where day = (now() at time zone 'utc')::date), 0)::int as today
+                        from frostbot.msg_counts where discord_id = ${discordId}`;
+  const days = await sql`select day::text as day, (discord + mc)::int as n from frostbot.msg_counts
+                         where discord_id = ${discordId} and day >= (now() at time zone 'utc')::date - 29 order by day`;
+  const byDay = new Map(days.map((d) => [d.day, d.n]));
+  const last30 = Array.from({ length: 30 }, (_, i) => {
+    const d = new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10);
+    return byDay.get(d) ?? 0;
+  });
+  return {
+    total: mine?.total ?? 0, prenuke: mine?.prenuke ?? 0, rank: idx >= 0 ? idx + 1 : null, ranked: board.length,
+    week: w.week, today: w.today, last30,
+  };
+}

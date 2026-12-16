@@ -74,11 +74,17 @@ export const CATEGORY_INFO = {
   '🏆 Halls': { emoji: '🏆', color: 0xf5c542, blurb: 'Reply to a message to quote it into the hall of fame or hall of shame.' },
   '🧮 Math': { emoji: '🧮', color: 0x5865f2, blurb: 'Calculator, integrals, derivatives, graphs and LaTeX, answered as typeset images.' },
   '📝 To-do': { emoji: '📝', color: 0x57f287, blurb: 'Your own private to-do list. Nobody else can see or change it.' },
+  '👤 Profiles & pictures': { emoji: '👤', color: 0x00a8fc, blurb: 'Full-size avatars and banners, profile cards, meme captions and speech bubbles.' },
   '🎭 Fun': { emoji: '🎭', color: 0xeb459e, blurb: 'asialock: make someone type exactly like asia (typos included).' },
   '🛡️ Protection, backups & settings': { emoji: '🛡️', color: 0xa78bfa, blurb: 'Anti-nuke, new-account checks, backups, restore, the mirror and settings.' },
 };
 
 const EXAMPLES = {
+  avatar: ['avatar', 'avatar @Steve', 'avatar @Steve global'],
+  banner: ['banner @Steve'],
+  card: ['card', 'card @Steve'],
+  caption: ['caption when the build finally works (with a picture attached)', 'caption me fr (replying to a picture)'],
+  bubble: ['bubble (replying to a picture)', 'bubble white flip'],
   asialock: ['asialock @Steve', 'asialock @Steve 4 30m', 'asialock default 3', 'asialock try 5 hello everyone'],
   unasialock: ['unasialock @Steve'],
   kick: ['kick @Steve spamming in #general'],
