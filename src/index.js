@@ -115,7 +115,7 @@ client.on(Events.GuildRoleCreate, (r) => {
 });
 client.on(Events.GuildRoleUpdate, (o, n) => {
   if (!isMain(n.guild) || !mirror.mirrorEnabled()) return;
-  if (o.name !== n.name || o.hoist !== n.hoist || o.color !== n.color) mirror.syncOneRole(n).catch((e) => console.error('[mirror] role:', e.message));
+  if (o.name !== n.name || o.hoist !== n.hoist || o.color !== n.color || o.permissions.bitfield !== n.permissions.bitfield) mirror.syncOneRole(n).catch((e) => console.error('[mirror] role:', e.message));
   if (o.permissions.bitfield !== n.permissions.bitfield || o.position !== n.position) mirror.scheduleAccessSync(n.guild);
 });
 
@@ -123,6 +123,8 @@ client.on(Events.GuildRoleUpdate, (o, n) => {
 // Frostonia plugin locks that player again until they rejoin and relink.
 client.on(Events.GuildMemberRemove, async (member) => {
   if (!isMain(member.guild)) return;
+  // Left main: their mirror role copies go too (they keep only what @everyone sees).
+  if (mirror.mirrorEnabled()) mirror.syncMirrorMember(member.guild, member.id).catch(() => {});
   // A ban also fires this. Give the ban event a moment, and queue the Minecraft ban here too
   // in case this runs first: once unlinked, the ban can't find their Minecraft account.
   await new Promise((r) => setTimeout(r, 2000));
@@ -149,6 +151,11 @@ client.on(Events.GuildBanRemove, async (ban) => {
 });
 
 client.on(Events.GuildMemberAdd, async (member) => {
+  // Someone joining the mirror gets the copies of their main roles, so they see what they see in main.
+  if (member.guild.id === MIRROR_GUILD_ID && mirror.mirrorEnabled()) {
+    mirror.syncMirrorMember(client.guilds.cache.get(MAIN_GUILD_ID), member.id).catch((e) => console.error('[mirror] member join:', e.message));
+    return;
+  }
   if (!isMain(member.guild)) return;
   if (await checkNewAccount(member).catch((e) => (console.error('[newacct]', e), false))) return;
   const given = await onRejoin(member);
@@ -156,7 +163,10 @@ client.on(Events.GuildMemberAdd, async (member) => {
   await saveMember(member);
 });
 client.on(Events.GuildMemberUpdate, (o, n) => {
-  if (isMain(n.guild) && !o.roles.cache.equals(n.roles.cache)) saveMember(n);
+  if (isMain(n.guild) && !o.roles.cache.equals(n.roles.cache)) {
+    saveMember(n);
+    if (mirror.mirrorEnabled()) mirror.syncMirrorMember(n.guild, n.id).catch((e) => console.error('[mirror] member roles:', e.message));
+  }
 });
 
 client.on(Events.GuildAuditLogEntryCreate, (entry, guild) => {

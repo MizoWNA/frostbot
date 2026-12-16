@@ -2,7 +2,7 @@
 // channel in the sister (mirror) server via a webhook that uses the author's
 // name + avatar. After a nuke, restore.js replays the mirror back into the main server.
 
-import { AuditLogEvent, ChannelType, WebhookClient, PermissionFlagsBits as P } from 'discord.js';
+import { AuditLogEvent, ChannelType, OverwriteType, WebhookClient, PermissionFlagsBits as P } from 'discord.js';
 import { sql } from '../db.js';
 import { MAIN_GUILD_ID, MIRROR_GUILD_ID } from '../config.js';
 import { getBool, getSetting, setSetting } from '../settings.js';
@@ -318,7 +318,12 @@ export async function syncStructure(mainGuild, log = () => {}) {
   return { made, failed, ordered };
 }
 
-// ---------- roles: cosmetic copies (name, color, hoist, order), never any permissions ----------
+// ---------- roles: copies (name, color, hoist, order). The only permissions they ever carry are
+// View Channel / Read History, copied from main, so mirror access matches main access. ----------
+
+const READ_BITS = P.ViewChannel | P.ReadMessageHistory;
+/** What a main role may carry over into the mirror: at most view + read history. */
+const mirrorBase = (mainRole) => (mainRole.permissions.has(P.Administrator) ? READ_BITS : mainRole.permissions.bitfield & READ_BITS);
 
 const roleMap = new Map(); // main role id → mirror role id
 async function loadRoleMap() {
@@ -363,13 +368,14 @@ export async function syncOneRole(mainRole) {
   const mg = assertMirror(mirrorGuild());
   const existing = roleMap.has(mainRole.id) && mg.roles.cache.get(roleMap.get(mainRole.id));
   const want = { name: mainRole.name, colors: { primaryColor: primaryColor(mainRole) }, hoist: mainRole.hoist };
+  const perms = mirrorBase(mainRole);
   if (!existing) {
-    const made = await mg.roles.create({ ...want, mentionable: false, permissions: 0n, reason: 'Mirror sync' });
+    const made = await mg.roles.create({ ...want, mentionable: false, permissions: perms, reason: 'Mirror sync' });
     await putRole(mainRole.id, made.id);
     return 'made';
   }
-  if (existing.name !== want.name || primaryColor(existing) !== want.colors.primaryColor || existing.hoist !== want.hoist || existing.permissions.bitfield !== 0n) {
-    await existing.edit({ ...want, permissions: 0n, reason: 'Mirror sync' });
+  if (existing.name !== want.name || primaryColor(existing) !== want.colors.primaryColor || existing.hoist !== want.hoist || existing.permissions.bitfield !== perms) {
+    await existing.edit({ ...want, permissions: perms, reason: 'Mirror sync' });
     return 'updated';
   }
   return 'same';
@@ -643,9 +649,13 @@ export async function* mirrorHistory(mirrorCh) {
   }
 }
 
-// ---------- mirror access: read-only for everyone, staff-only channels hidden ----------
+// ---------- mirror access: the same people see the same channels as in main ----------
+//
+// Each mirror member holds the copies of their main roles, and each mirror channel carries the
+// main channel's own overwrites (only View Channel / Read History). So an 18+ channel stays 18+,
+// staff and logs channels stay with the roles that can read them, and someone who isn't in main
+// only sees what @everyone sees there. Nothing in the mirror can send messages, except the staff chat.
 
-const EVERYONE_PERMS = P.ViewChannel | P.ReadMessageHistory; // read-only, no chat/reactions/voice
 const STAFF_CHAT_PERMS = P.ViewChannel | P.ReadMessageHistory | P.SendMessages | P.EmbedLinks | P.AttachFiles | P.AddReactions | P.UseExternalEmojis;
 
 /** The main-server role that counts as "mod" (setting mirror_mod_role, else a role named Moderators). */
@@ -656,8 +666,7 @@ export function modRoleOf(mainGuild) {
 
 /**
  * Staff-only = no human role at or below the mod role (incl. @everyone) can see it in main.
- * Bot roles are ignored (they often have Administrator). Member-only overwrites (tickets etc.)
- * don't count as visible, so those get hidden too.
+ * (Only used for the count in `frst mirror`; access itself copies main's overwrites.)
  */
 export function isStaffOnly(channel, modRole) {
   const g = channel.guild;
@@ -683,14 +692,73 @@ const sameOverwrites = (ch, want) => {
   });
 };
 
+/** The mirror overwrites for one main channel/category. */
+function overwritesFor(mainCh, mg, master, adminRoleIds) {
+  const want = new Map(); // mirror id → { id, type, allow, deny }
+  const add = (id, type, allow, deny) => {
+    const w = want.get(id) ?? { id, type, allow: 0n, deny: 0n };
+    w.allow |= allow;
+    w.deny = (w.deny | deny) & ~w.allow;
+    want.set(id, w);
+  };
+  for (const o of mainCh.permissionOverwrites.cache.values()) {
+    const allow = o.allow.bitfield & READ_BITS;
+    const deny = o.deny.bitfield & READ_BITS;
+    if (!allow && !deny) continue;
+    if (o.type === OverwriteType.Role) {
+      const id = o.id === mainCh.guild.id ? mg.id : roleMap.get(o.id);
+      if (!id) {
+        if (deny) console.warn(`[mirror] access: ${mainCh.name} denies a role with no mirror copy (${o.id}); run frst mirror sync`);
+        continue;
+      }
+      add(id, OverwriteType.Role, allow, deny);
+    } else if (mg.members.cache.has(o.id)) {
+      add(o.id, OverwriteType.Member, allow, deny);
+    }
+  }
+  // Administrator in main sees everything; the copies don't carry Administrator, so say it per channel.
+  for (const id of adminRoleIds) add(id, OverwriteType.Role, P.ViewChannel, 0n);
+  add(master.id, OverwriteType.Role, P.ViewChannel, 0n);
+  return [...want.values()].map((w) => ({ ...w, deny: w.deny & ~w.allow }));
+}
+
+/** Gives one mirror member the copies of their main roles (and takes away the rest). */
+export async function syncMirrorMember(mainGuild, userId) {
+  const mg = mirrorGuild();
+  if (!mg || !mainGuild) return 'none';
+  const mm = mg.members.cache.get(userId) ?? (await mg.members.fetch(userId).catch(() => null));
+  if (!mm || mm.user.bot) return 'none';
+  const main = mainGuild.members.cache.get(userId) ?? (await mainGuild.members.fetch(userId).catch(() => null));
+  const copies = new Set(roleMap.values());
+  const want = new Set(main ? [...main.roles.cache.keys()].map((id) => roleMap.get(id)).filter((id) => id && mg.roles.cache.has(id)) : []);
+  const have = [...mm.roles.cache.keys()].filter((id) => copies.has(id));
+  if (have.length === want.size && have.every((id) => want.has(id))) return 'same';
+  const keep = [...mm.roles.cache.keys()].filter((id) => id !== mg.id && !copies.has(id));
+  await mm.roles.set([...keep, ...want], main ? 'Mirror: same roles as in main' : 'Mirror: not in the main server');
+  return 'changed';
+}
+
+/** Re-checks every mirror member's roles. */
+export async function syncMirrorMembers(mainGuild) {
+  const mg = mirrorGuild();
+  if (!mg) return { changed: 0 };
+  await mg.members.fetch();
+  let changed = 0;
+  for (const id of mg.members.cache.keys()) {
+    if ((await syncMirrorMember(mainGuild, id).catch((e) => (console.error('[mirror] member', id, e.message), 'none'))) === 'changed') changed++;
+  }
+  return { changed, members: mg.members.cache.size };
+}
+
 /**
- * Lock the mirror down: @everyone read-only, a staff chat for Mirror Mod/Master, and every
- * channel that's staff-only in main hidden from everyone without Mirror Master.
+ * Lock the mirror down to match main: @everyone gets what @everyone has there (read-only),
+ * every channel copies main's view overwrites, plus a staff chat for Mirror Mod/Master.
  */
 export async function syncMirrorAccess(mainGuild) {
   const mg = assertMirror(mirrorGuild());
   await mg.roles.fetch();
   await mg.channels.fetch();
+  await mg.members.fetch();
   const master = await ensureSpecialRole(mg, 'mirror_master_role', 'Mirror Master', 0x7dd3fc);
   const mod = await ensureSpecialRole(mg, 'mirror_staff_role', 'Mirror Mod', 0x5865f2);
 
@@ -708,8 +776,10 @@ export async function syncMirrorAccess(mainGuild) {
       .catch((e) => console.warn(`[mirror] couldn't move Mirror Master/Mod under the bot (${e.message}); drag them there once in the mirror's Roles settings`));
   }
 
-  if (mg.roles.everyone.permissions.bitfield !== EVERYONE_PERMS) {
-    await mg.roles.everyone.setPermissions(EVERYONE_PERMS, 'Mirror is read-only');
+  // @everyone: whatever @everyone can read in main, and never more than reading.
+  const everyonePerms = mainGuild.roles.everyone.permissions.bitfield & READ_BITS;
+  if (mg.roles.everyone.permissions.bitfield !== everyonePerms) {
+    await mg.roles.everyone.setPermissions(everyonePerms, 'Mirror: same as main, read-only');
   }
 
   // Staff chat: the bot never mirrors into or reads from it.
@@ -727,23 +797,28 @@ export async function syncMirrorAccess(mainGuild) {
     await chat.permissionOverwrites.set(chatOverwrites, 'Mirror access');
   }
 
-  // Hide staff-only channels.
+  const adminRoleIds = [...mainGuild.roles.cache.values()]
+    .filter((r) => !r.managed && r.id !== mainGuild.id && r.permissions.has(P.Administrator))
+    .map((r) => roleMap.get(r.id))
+    .filter((id) => id && mg.roles.cache.has(id));
   const modRole = modRoleOf(mainGuild);
   let hidden = 0;
   let changed = 0;
-  for (const c of mainGuild.channels.cache.values()) {
-    if (c.isThread()) continue;
+  // Categories first, then channels (a channel never relies on its category: it gets its own copy).
+  const mains = [...mainGuild.channels.cache.values()].filter((c) => !c.isThread())
+    .sort((a, b) => (a.type === ChannelType.GuildCategory ? 0 : 1) - (b.type === ChannelType.GuildCategory ? 0 : 1));
+  for (const c of mains) {
     const row = chans.get(c.id);
     const mc = row && mg.channels.cache.get(row.mirror_channel_id);
-    if (!mc) continue;
-    const staffOnly = isStaffOnly(c, modRole);
-    if (staffOnly) hidden++;
-    const want = staffOnly ? [{ id: mg.id, deny: P.ViewChannel }, { id: master.id, allow: P.ViewChannel }] : [];
+    if (!mc || mc.id === chat.id) continue;
+    if (c.type !== ChannelType.GuildCategory && isStaffOnly(c, modRole)) hidden++;
+    const want = overwritesFor(c, mg, master, adminRoleIds);
     if (!sameOverwrites(mc, want)) {
-      await mc.permissionOverwrites.set(want, 'Mirror access').then(() => changed++).catch((e) => console.error('[mirror] access', mc.name, e.message));
+      await mc.permissionOverwrites.set(want, 'Mirror access: same as main').then(() => changed++).catch((e) => console.error('[mirror] access', mc.name, e.message));
     }
   }
-  return { hidden, changed, modRole: modRole?.name ?? '(none found: only @everyone-visible channels are public)', chat: chat.id };
+  const members = await syncMirrorMembers(mainGuild);
+  return { hidden, changed, members, modRole: modRole?.name ?? '(none)', chat: chat.id };
 }
 
 let accessTimer = null;

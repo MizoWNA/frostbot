@@ -280,7 +280,7 @@ export default [
         return status.edit({ embeds: [embed(r.failed || c.failed ? 'warn' : 'ok', [
           `**Roles:** ${r.made} created, ${r.updated} updated, ${r.same} already matched${r.failed ? `, ⚠️ ${r.failed} failed` : ''} (no permissions copied)`,
           `**Channels:** ${c.made} created${c.failed ? `, ⚠️ ${c.failed} failed` : ''}, ${c.ordered ? `${c.ordered} reordered` : 'order already right'}`,
-          `**Access:** read-only for everyone, ${a.hidden} staff-only channel(s) visible to Mirror Master only (mod line: ${a.modRole}), staff chat <#${a.chat}>`,
+          `**Access:** same as main, read-only: each channel copies main's view permissions and everyone has the copies of their main roles (${a.members.members} member(s), ${a.members.changed} updated, ${a.changed} channel(s) changed). Staff chat <#${a.chat}>`,
           '-# Only the mirror server was changed.',
         ].join('\n'), '🪞 Mirror sync done')] });
       }
