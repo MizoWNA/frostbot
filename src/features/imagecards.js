@@ -234,3 +234,128 @@ export async function renderProfileCard(o) {
   ctx.globalAlpha = 1;
   return c.encode('png');
 }
+
+// ---------------------------------------------------------------- leaderboard (`frst lb`)
+
+const LB_W = 1000;
+const LB_ROW = 84;
+const LB_HEAD = 130;
+const MEDAL_COLORS = ['#f5c542', '#c9d1d9', '#d4894a'];
+
+/** Shortens `s` with … until it fits `width` at the current font (plain text only). */
+const clip = (ctx, s, width) => {
+  if (ctx.measureText(s).width <= width) return s;
+  while (s.length > 1 && ctx.measureText(`${s}…`).width > width) s = s.slice(0, -1);
+  return `${s}…`;
+};
+
+/**
+ * One leaderboard page as a PNG.
+ * o: { title, subtitle, top (the #1 value, for the bars), rows: [{ rank, name, username, avatarURL,
+ *      color, value (number), label (big text), detail? (small text under it), me? }] }
+ */
+export async function renderLeaderboard(o) {
+  const H = LB_HEAD + o.rows.length * LB_ROW + 30;
+  const c = createCanvas(LB_W, H);
+  const ctx = c.getContext('2d');
+
+  ctx.fillStyle = '#1e1f22';
+  ctx.fillRect(0, 0, LB_W, H);
+  const g = ctx.createLinearGradient(0, 0, LB_W, H);
+  g.addColorStop(0, 'rgba(125,211,252,0.22)');
+  g.addColorStop(0.6, 'rgba(30,31,34,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, LB_W, H);
+
+  // Header.
+  const { out: [title], em: headEm } = await prepareEmoji([o.title]);
+  ctx.font = font(800, 46);
+  ctx.fillStyle = '#fff';
+  draw(ctx, title, 50, 72, headEm);
+  ctx.font = font(500, 24);
+  ctx.fillStyle = '#949ba4';
+  ctx.fillText(o.subtitle, 52, 108);
+
+  const names = await prepareEmoji(o.rows.map((r) => r.name));
+  const avatars = await Promise.all(o.rows.map((r) => (r.avatarURL ? fetchImage(r.avatarURL) : null)));
+  const top = Math.max(1, o.top);
+
+  o.rows.forEach((r, i) => {
+    const y = LB_HEAD + i * LB_ROW;
+    const accent = r.color && r.color !== '#000000' ? r.color : '#7dd3fc';
+
+    // Row card (yours gets an outline).
+    ctx.fillStyle = r.me ? 'rgba(125,211,252,0.14)' : 'rgba(255,255,255,0.05)';
+    roundRect(ctx, 40, y + 6, LB_W - 80, LB_ROW - 12, 16);
+    ctx.fill();
+    if (r.me) {
+      ctx.strokeStyle = 'rgba(125,211,252,0.7)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Rank: medal circle for the top 3, plain number after.
+    const cy = y + LB_ROW / 2;
+    if (r.rank <= 3) {
+      ctx.fillStyle = MEDAL_COLORS[r.rank - 1];
+      ctx.beginPath();
+      ctx.arc(88, cy, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1e1f22';
+    } else ctx.fillStyle = '#b5bac1';
+    ctx.textAlign = 'center';
+    ctx.font = font(800, r.rank >= 100 ? 22 : 26);
+    ctx.fillText(String(r.rank), 88, cy + 9);
+    ctx.textAlign = 'left';
+
+    // Avatar.
+    const AX = 128;
+    const AR = 26;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(AX + AR, cy, AR, 0, Math.PI * 2);
+    ctx.clip();
+    if (avatars[i]) ctx.drawImage(avatars[i], AX, cy - AR, AR * 2, AR * 2);
+    else { ctx.fillStyle = '#4e5058'; ctx.fillRect(AX, cy - AR, AR * 2, AR * 2); }
+    ctx.restore();
+
+    // Value on the right (sets how much room the name gets).
+    const RX = LB_W - 64;
+    ctx.textAlign = 'right';
+    ctx.font = font(800, 32);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(r.label, RX, r.detail ? cy + 2 : cy + 11);
+    let rightW = ctx.measureText(r.label).width;
+    if (r.detail) {
+      ctx.font = font(500, 17);
+      ctx.fillStyle = '#949ba4';
+      ctx.fillText(r.detail, RX, cy + 26);
+      rightW = Math.max(rightW, ctx.measureText(r.detail).width);
+    }
+    ctx.textAlign = 'left';
+
+    // Name, @username and a bar for how close they are to #1.
+    const NX = AX + AR * 2 + 22;
+    const NW = RX - rightW - 30 - NX;
+    let name = names.out[i];
+    ctx.font = font(700, 28);
+    while (measure(ctx, name, names.em) > NW && name.length > 2) name = `${[...name].slice(0, -2).join('')}…`;
+    ctx.fillStyle = '#fff';
+    draw(ctx, name, NX, cy - 2, names.em);
+    const nameW = measure(ctx, name, names.em);
+    if (r.username && nameW + 20 < NW) {
+      ctx.font = font(500, 20);
+      ctx.fillStyle = '#80848e';
+      ctx.fillText(clip(ctx, `@${r.username}`, NW - nameW - 14), NX + nameW + 14, cy - 3);
+    }
+    const BW = Math.max(60, NW);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    roundRect(ctx, NX, cy + 12, BW, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = accent;
+    roundRect(ctx, NX, cy + 12, Math.max(8, BW * Math.min(1, r.value / top)), 8, 4);
+    ctx.fill();
+  });
+
+  return c.encode('png');
+}
