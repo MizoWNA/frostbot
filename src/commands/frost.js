@@ -1,6 +1,6 @@
 // `frst lb` (the Frost leaderboard), `frst mc profile` and `frst mc playroles`.
-import { EmbedBuilder } from 'discord.js';
-import { reply, resolveMember, resolveRole, COLORS, takeFlag } from '../util.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
+import { embed, reply, resolveMember, resolveRole, COLORS, takeFlag } from '../util.js';
 import { setSetting } from '../settings.js';
 import { MAIN_GUILD_ID } from '../config.js';
 import { isAdmin } from '../perms.js';
@@ -23,7 +23,7 @@ const PERIODS = { today: 'today', day: 'today', daily: 'today', week: 'week', we
  * Keeps the first `n` rows whose member is still in the server (unless `everyone`): people who
  * left or were banned drop off the board but keep their counts.
  */
-async function inServer(guild, rows, everyone, n = 10) {
+async function inServer(guild, rows, everyone, n = Infinity) {
   if (everyone) return rows.slice(0, n);
   const missing = rows.map((r) => r.discord_id).filter((id) => !guild.members.cache.has(id));
   for (let i = 0; i < missing.length; i += 100) {
@@ -32,12 +32,57 @@ async function inServer(guild, rows, everyone, n = 10) {
   return rows.filter((r) => guild.members.cache.has(r.discord_id)).slice(0, n);
 }
 
-/** `lb [today|week|all|playtime] [--all]` */
+const PER_PAGE = 10;
+const BOARD_ROWS = 500;
+const n = (x) => Number(x ?? 0).toLocaleString('en-US');
+
+/**
+ * Sends a ranked list `PER_PAGE` lines at a time with ◀ ▶ buttons (only the asker can flip;
+ * goes quiet after 5 min). `footer(page)` is the small text under the list.
+ */
+async function sendBoard(ctx, title, lines, footer, start = 0) {
+  const pages = Math.max(1, Math.ceil(lines.length / PER_PAGE));
+  let page = Math.min(Math.max(start, 0), pages - 1);
+  const view = () => embed('frost', `${lines.slice(page * PER_PAGE, (page + 1) * PER_PAGE).join('\n')}\n\n-# ${footer(page, pages)}`, title);
+  const rows = (off = false) => (pages < 2 ? [] : [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('first').setEmoji('⏮️').setStyle(ButtonStyle.Secondary).setDisabled(off || page === 0),
+    new ButtonBuilder().setCustomId('prev').setEmoji('◀️').setStyle(ButtonStyle.Secondary).setDisabled(off || page === 0),
+    new ButtonBuilder().setCustomId('pos').setLabel(`${page + 1} / ${pages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+    new ButtonBuilder().setCustomId('next').setEmoji('▶️').setStyle(ButtonStyle.Secondary).setDisabled(off || page === pages - 1),
+    new ButtonBuilder().setCustomId('last').setEmoji('⏭️').setStyle(ButtonStyle.Secondary).setDisabled(off || page === pages - 1),
+  )]);
+  const sent = await ctx.msg.reply({ embeds: [view()], components: rows(), allowedMentions: { repliedUser: false, parse: [] } });
+  if (pages < 2) return sent;
+  const collector = sent.createMessageComponentCollector({ idle: 5 * 60_000 });
+  collector.on('collect', async (i) => {
+    if (i.user.id !== ctx.msg.author.id) {
+      return i.reply({ content: `Run \`${ctx.prefix} lb\` yourself to flip through your own.`, ephemeral: true }).catch(() => {});
+    }
+    page = { first: 0, prev: page - 1, next: page + 1, last: pages - 1 }[i.customId] ?? page;
+    page = Math.min(Math.max(page, 0), pages - 1);
+    await i.update({ embeds: [view()], components: rows() }).catch(() => {});
+  });
+  collector.on('end', () => sent.edit({ components: rows(true) }).catch(() => {}));
+  return sent;
+}
+
+/** Page number from the args (`lb 2`, `lb week 3`), 0-based; removes it from args. */
+function takePage(args) {
+  const i = args.findIndex((a) => /^\d{1,4}$/.test(a));
+  if (i === -1) return 0;
+  return Number(args.splice(i, 1)[0]) - 1;
+}
+
+/** `lb [today|week|all|playtime] [page] [--all] [--new] [--verbose]` */
 async function leaderboard(ctx) {
   const everyone = takeFlag(ctx.args, '--all') || takeFlag(ctx.args, '-a') || takeFlag(ctx.args, '--everyone');
   const noNuke = takeFlag(ctx.args, '--new') || takeFlag(ctx.args, '--nonuke') || takeFlag(ctx.args, '--no-nuke');
+  const verbose = takeFlag(ctx.args, '--verbose') || takeFlag(ctx.args, '-v') || takeFlag(ctx.args, '--full');
   const who = everyone ? ' · everyone, incl. left & banned' : '';
   const arg = ctx.args[0]?.toLowerCase();
+  const isSub = ['backfill', 'hide', 'unhide', 'hidden'].includes(arg);
+  const start = isSub ? 0 : takePage(ctx.args);
+  const sub = ctx.args[0]?.toLowerCase();
   if (arg === 'backfill') {
     if (!isAdmin(ctx.member)) return reply(ctx.msg, 'bad', 'Only admins can do that.');
     if (ctx.args[1]?.toLowerCase() === 'start') await startBackfill(ctx.guild);
@@ -61,21 +106,45 @@ async function leaderboard(ctx) {
       ? (done ? `<@${id}> is hidden from the leaderboard (their messages still count).` : `<@${id}> was already hidden.`)
       : (done ? `<@${id}> is back on the leaderboard.` : `<@${id}> wasn't hidden.`));
   }
-  if (arg === 'playtime' || arg === 'time' || arg === 'pt') {
-    const rows = await inServer(ctx.guild, await playtimeBoard(100), everyone);
+  const rank = (i) => MEDALS[i] ?? `**${i + 1}.**`;
+  const you = (rows, value) => {
+    const i = rows.findIndex((r) => r.discord_id === ctx.msg.author.id);
+    return i >= 0 ? `you: #${i + 1} · ${value(rows[i])}` : null;
+  };
+  const tips = (extra) => extra.join(' · ');
+
+  if (sub === 'playtime' || sub === 'time' || sub === 'pt') {
+    const rows = await inServer(ctx.guild, await playtimeBoard(BOARD_ROWS), everyone);
     if (!rows.length) return reply(ctx.msg, 'frost', 'No playtime yet.', `⏱️ Playtime leaderboard${who}`);
-    const lines = rows.map((r, i) => `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.discord_id}> · ${r.mc_name} · **${hours(r.play_ticks)}**`);
-    return reply(ctx.msg, 'frost', lines.join('\n'), `⏱️ Playtime leaderboard${who}`);
+    const lines = rows.map((r, i) => `${rank(i)} <@${r.discord_id}> · **${hours(r.play_ticks)}**${verbose ? ` · ${r.mc_name}` : ''}`);
+    const me = you(rows, (r) => hours(r.play_ticks));
+    return sendBoard(ctx, `⏱️ Playtime leaderboard${who}`, lines,
+      () => [me, tips(['`--verbose` shows MC names', everyone ? null : '`--all` adds people who left'].filter(Boolean))].filter(Boolean).join('\n-# '), start);
   }
-  const period = PERIODS[arg] ?? 'all';
-  const rows = await inServer(ctx.guild, await messageBoard(period, 100, { prenuke: !noNuke }), everyone);
+  const period = PERIODS[sub] ?? 'all';
+  const rows = await inServer(ctx.guild, await messageBoard(period, BOARD_ROWS, { prenuke: !noNuke }), everyone);
   const title = `❄️ Frost leaderboard · ${period === 'today' ? 'today' : period === 'week' ? 'last 7 days' : noNuke ? 'since the nuke' : 'all time'}${who}`;
   if (!rows.length) return reply(ctx.msg, 'frost', 'No messages counted yet.', title);
-  const lines = rows.map((r, i) => `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.discord_id}> · **${r.total.toLocaleString('en-US')}** (${r.discord} Discord · ${r.mc} Minecraft${r.prenuke ? ` · ${r.prenuke.toLocaleString('en-US')} before the nuke` : ''})`);
+  const lines = rows.map((r, i) => {
+    const base = `${rank(i)} <@${r.discord_id}> · **${n(r.total)}**`;
+    if (!verbose) return base;
+    return `${base}\n-# ${n(r.discord)} Discord · ${n(r.mc)} Minecraft${r.prenuke ? ` · ${n(r.prenuke)} before the nuke` : ''}`;
+  });
   const b = await backfillStatus();
-  const note = (b.state === 'done' ? '' : ' Old messages are still being counted.') + (everyone ? '' : ' `--all` includes people who left or were banned.')
-    + (period === 'all' && !noNuke ? ' Includes messages from before the nuke; `--new` leaves them out.' : '');
-  return reply(ctx.msg, 'frost', `${lines.join('\n')}\n\n-# Discord messages + Minecraft chat.${note} \`${ctx.prefix} lb today|week|playtime\``, title);
+  const me = you(rows, (r) => n(r.total));
+  const footer = () => {
+    const lead = [me, b.state === 'done' ? null : 'old messages are still being counted'].filter(Boolean).join(' · ');
+    const more = verbose
+      ? [
+        'Discord messages + Minecraft chat',
+        period === 'all' && !noNuke ? 'includes messages from before the nuke (`--new` leaves them out)' : null,
+        everyone ? null : '`--all` adds people who left or were banned',
+        `\`${ctx.prefix} lb today|week|playtime\``,
+      ].filter(Boolean).join(' · ')
+      : tips(['`--verbose` for the breakdown', `\`${ctx.prefix} lb ${['today', 'week', 'all', 'playtime'].filter((x) => x !== period).join('|')}\``]);
+    return [lead, more].filter(Boolean).join('\n-# ');
+  };
+  return sendBoard(ctx, title, lines, footer, start);
 }
 
 /** `mc profile [@member | minecraft name]` */
@@ -155,7 +224,7 @@ export default [
     aliases: ['lb', 'top'],
     perm: null,
     desc: 'The Frost leaderboard: Discord messages + Minecraft chat (or playtime)',
-    usage: 'lb [today|week|all|playtime] [--all] [--new] · admins: lb hide|unhide @user, lb hidden',
+    usage: 'lb [today|week|all|playtime] [page] [--verbose] [--all] [--new] · admins: lb hide|unhide @user, lb hidden',
     run: leaderboard,
   },
 ];
