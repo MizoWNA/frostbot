@@ -64,11 +64,72 @@ const SINCE = {
   all: sql`'-infinity'::date`,
 };
 
-/** Top members by messages (Discord + Minecraft) for 'today' | 'week' | 'all'. */
+/**
+ * Top members by messages (Discord + Minecraft) for 'today' | 'week' | 'all'. All-time also adds
+ * the messages from before the nuke (imported from Engauge). Hidden members are left out.
+ */
 export const messageBoard = (period = 'all', limit = 10) => sql`
-  select discord_id, sum(discord)::int as discord, sum(mc)::int as mc, sum(discord + mc)::int as total
-  from frostbot.msg_counts where day >= ${SINCE[period] ?? SINCE.all}
-  group by discord_id order by total desc limit ${limit}`;
+  with c as (
+    select discord_id, sum(discord)::int as discord, sum(mc)::int as mc
+    from frostbot.msg_counts where day >= ${SINCE[period] ?? SINCE.all} group by discord_id
+  ), p as (
+    select discord_id, prenuke from frostbot.msg_prenuke where ${period === 'all'} and prenuke > 0
+  )
+  select coalesce(c.discord_id, p.discord_id) as discord_id, coalesce(c.discord, 0) as discord, coalesce(c.mc, 0) as mc,
+         coalesce(p.prenuke, 0) as prenuke, (coalesce(c.discord, 0) + coalesce(c.mc, 0) + coalesce(p.prenuke, 0))::int as total
+  from c full join p on p.discord_id = c.discord_id
+  where coalesce(c.discord_id, p.discord_id) not in (select discord_id from frostbot.lb_hidden)
+  order by total desc limit ${limit}`;
+
+// ---------------------------------------------------------------- hiding people from the board
+
+export const hideFromBoard = (id, by) => sql`insert into frostbot.lb_hidden (discord_id, hidden_by) values (${id}, ${by}) on conflict do nothing returning discord_id`;
+export const unhideFromBoard = (id) => sql`delete from frostbot.lb_hidden where discord_id = ${id} returning discord_id`;
+export const hiddenFromBoard = () => sql`select discord_id, hidden_by, created_at from frostbot.lb_hidden order by created_at`;
+
+// ---------------------------------------------------------------- messages from before the nuke (Engauge)
+
+/**
+ * Imports Engauge's message counts. Engauge stayed in the server through the nuke and kept
+ * counting, so what it has on top of what we counted is what the nuke wiped:
+ * prenuke = Engauge total − our Discord count now (never below 0), fixed at import time.
+ */
+export async function importEngauge(guildId, token, log = () => {}) {
+  const base = 'https://engau.ge/api/v1';
+  const get = async (path) => {
+    for (const auth of [`Bearer ${token}`, token]) {
+      for (;;) {
+        const r = await fetch(`${base}${path}`, { headers: { Authorization: auth, Accept: 'application/json' } });
+        if (r.status === 429) { await new Promise((s) => setTimeout(s, Number(r.headers.get('retry-after') ?? 2) * 1000)); continue; }
+        if (r.status === 401 || r.status === 403) break; // try the other auth style
+        if (!r.ok) throw new Error(`Engauge ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        return r.json();
+      }
+    }
+    throw new Error('Engauge refused the token (401/403). Make a new one on the Developer page of the server dashboard.');
+  };
+  const counts = new Map();
+  for (let start = 0; ; start += 50) {
+    const page = await get(`/servers/${guildId}/members?order=messages&direction=desc&start=${start}&limit=50`);
+    const list = Array.isArray(page) ? page : page.members ?? page.data ?? [];
+    for (const m of list) {
+      const id = String(m.id ?? m.userId ?? m.user?.id ?? '');
+      const n = Number(m.messages ?? m.messageCount ?? 0);
+      if (/^\d{17,20}$/.test(id) && n > 0) counts.set(id, n);
+    }
+    log(`${counts.size} members read`);
+    if (list.length < 50 || list.every((m) => !Number(m.messages ?? m.messageCount ?? 0))) break;
+  }
+  if (!counts.size) throw new Error('Engauge returned no message counts.');
+  const ours = new Map((await sql`select discord_id, sum(discord)::int as n from frostbot.msg_counts group by discord_id`).map((r) => [r.discord_id, r.n]));
+  const rows = [...counts].map(([discord_id, total]) => ({
+    discord_id, engauge_total: total, ours_at_import: ours.get(discord_id) ?? 0, prenuke: Math.max(0, total - (ours.get(discord_id) ?? 0)),
+  }));
+  await sql`insert into frostbot.msg_prenuke ${sql(rows, 'discord_id', 'engauge_total', 'ours_at_import', 'prenuke')}
+    on conflict (discord_id) do update set engauge_total = excluded.engauge_total, ours_at_import = excluded.ours_at_import,
+      prenuke = excluded.prenuke, imported_at = now()`;
+  return { members: rows.length, prenuke: rows.reduce((s, r) => s + r.prenuke, 0), engauge: rows.reduce((s, r) => s + r.engauge_total, 0) };
+}
 
 /** Top linked players by playtime. */
 export const playtimeBoard = (limit = 10) => sql`
@@ -88,9 +149,10 @@ export async function profile({ discordId, mcName }) {
                 where lower(s.mc_name) = lower(${mcName}) limit 1`;
   if (!p) return null;
   if (p.discord_id) {
-    const [m] = await sql`select coalesce(sum(discord), 0)::int as discord, coalesce(sum(mc), 0)::int as mc
+    const [m] = await sql`select coalesce(sum(discord), 0)::int as discord, coalesce(sum(mc), 0)::int as mc,
+                            (select coalesce(max(prenuke), 0)::int from frostbot.msg_prenuke where discord_id = ${p.discord_id}) as prenuke
                           from frostbot.msg_counts where discord_id = ${p.discord_id}`;
-    Object.assign(p, { msgs_discord: m.discord, msgs_mc: m.mc });
+    Object.assign(p, { msgs_discord: m.discord, msgs_mc: m.mc, msgs_prenuke: m.prenuke });
   }
   return p;
 }

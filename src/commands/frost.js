@@ -7,6 +7,7 @@ import { isAdmin } from '../perms.js';
 import { mcServerState } from '../features/mcchat.js';
 import {
   messageBoard, playtimeBoard, profile, playtimeRoles, encodePlaytimeRoles, syncPlaytimeRoles, startBackfill, backfillStatus,
+  hideFromBoard, unhideFromBoard, hiddenFromBoard,
 } from '../features/frostboard.js';
 
 const TICKS_PER_HOUR = 72_000;
@@ -45,6 +46,20 @@ async function leaderboard(ctx) {
       `${b.counted.toLocaleString()} messages looked at · ${b.done}/${b.channels} channels done so far`,
     ].join('\n'), '❄️ Frost leaderboard backfill');
   }
+  if (arg === 'hide' || arg === 'unhide' || arg === 'hidden') {
+    if (!isAdmin(ctx.member)) return reply(ctx.msg, 'bad', 'Only admins can hide people from the leaderboard.');
+    if (arg === 'hidden') {
+      const rows = await hiddenFromBoard();
+      return reply(ctx.msg, 'frost', rows.length ? rows.map((r) => `<@${r.discord_id}>${r.hidden_by ? ` · by <@${r.hidden_by}>` : ''}`).join('\n') : 'Nobody is hidden.', '🙈 Hidden from the leaderboard');
+    }
+    const m = await resolveMember(ctx.guild, ctx.args[1]);
+    const id = m?.id ?? (/^\d{17,20}$/.test(ctx.args[1] ?? '') ? ctx.args[1] : null);
+    if (!id) return reply(ctx.msg, 'warn', `Usage: \`${ctx.prefix} lb ${arg} @user\``);
+    const [done] = arg === 'hide' ? await hideFromBoard(id, ctx.member.id) : await unhideFromBoard(id);
+    return reply(ctx.msg, done ? 'ok' : 'warn', arg === 'hide'
+      ? (done ? `<@${id}> is hidden from the leaderboard (their messages still count).` : `<@${id}> was already hidden.`)
+      : (done ? `<@${id}> is back on the leaderboard.` : `<@${id}> wasn't hidden.`));
+  }
   if (arg === 'playtime' || arg === 'time' || arg === 'pt') {
     const rows = await inServer(ctx.guild, await playtimeBoard(100), everyone);
     if (!rows.length) return reply(ctx.msg, 'frost', 'No playtime yet.', `⏱️ Playtime leaderboard${who}`);
@@ -55,7 +70,7 @@ async function leaderboard(ctx) {
   const rows = await inServer(ctx.guild, await messageBoard(period, 100), everyone);
   const title = `❄️ Frost leaderboard · ${period === 'today' ? 'today' : period === 'week' ? 'last 7 days' : 'all time'}${who}`;
   if (!rows.length) return reply(ctx.msg, 'frost', 'No messages counted yet.', title);
-  const lines = rows.map((r, i) => `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.discord_id}> · **${r.total}** (${r.discord} Discord · ${r.mc} Minecraft)`);
+  const lines = rows.map((r, i) => `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.discord_id}> · **${r.total.toLocaleString('en-US')}** (${r.discord} Discord · ${r.mc} Minecraft${r.prenuke ? ` · ${r.prenuke.toLocaleString('en-US')} before the nuke` : ''})`);
   const b = await backfillStatus();
   const note = (b.state === 'done' ? '' : ' Old messages are still being counted.') + (everyone ? '' : ' `--all` includes people who left or were banned.');
   return reply(ctx.msg, 'frost', `${lines.join('\n')}\n\n-# Discord messages + Minecraft chat.${note} \`${ctx.prefix} lb today|week|playtime\``, title);
@@ -91,7 +106,7 @@ export async function profileCmd(ctx) {
       { name: 'Deaths', value: String(p.deaths ?? 0), inline: true },
       { name: 'Kills', value: `${p.player_kills ?? 0} players · ${p.mob_kills ?? 0} mobs`, inline: true },
       { name: 'Last seen', value: seen, inline: true },
-      { name: 'Messages', value: p.msgs_discord == null ? '—' : `${p.msgs_discord + p.msgs_mc} (${p.msgs_discord} Discord · ${p.msgs_mc} Minecraft)`, inline: true },
+      { name: 'Messages', value: p.msgs_discord == null ? '—' : `${p.msgs_discord + p.msgs_mc + p.msgs_prenuke} (${p.msgs_discord} Discord · ${p.msgs_mc} Minecraft${p.msgs_prenuke ? ` · ${p.msgs_prenuke} before the nuke` : ''})`, inline: true },
       { name: 'Discord', value: p.discord_id ? `<@${p.discord_id}>${tier ? ` · <@&${tier.roleId}>` : ''}` : 'Not linked', inline: true },
     );
   return ctx.msg.reply({ embeds: [e], allowedMentions: { repliedUser: false } });
@@ -138,7 +153,7 @@ export default [
     aliases: ['lb', 'top'],
     perm: null,
     desc: 'The Frost leaderboard: Discord messages + Minecraft chat (or playtime)',
-    usage: 'lb [today|week|all|playtime] [--all]',
+    usage: 'lb [today|week|all|playtime] [--all] · admins: lb hide|unhide @user, lb hidden',
     run: leaderboard,
   },
 ];

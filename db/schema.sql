@@ -397,3 +397,19 @@ create table if not exists frostbot.speech_locks (
   created_at timestamptz not null default now(),
   primary key (guild_id, user_id)
 );
+
+-- Messages from before the nuke, imported from Engauge (`scripts/import-engauge.js`):
+-- prenuke = Engauge's total − what FrostBot had counted at import time (Engauge kept counting after).
+create table if not exists frostbot.msg_prenuke (
+  discord_id     text primary key,
+  prenuke        integer not null default 0,
+  engauge_total  integer not null,
+  ours_at_import integer not null,
+  imported_at    timestamptz not null default now()
+);
+-- People an admin took off the message leaderboard (`frst lb hide @user`). Their counts keep going.
+create table if not exists frostbot.lb_hidden (
+  discord_id text primary key,
+  hidden_by  text,
+  created_at timestamptz not null default now()
+);
