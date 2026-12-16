@@ -16,6 +16,7 @@ import hall from './hall.js';
 import mathCmds from './math.js';
 import fun from './fun.js';
 import profileCmds from './profile.js';
+import music from './music.js';
 import { sendPaged, helpPages, commandCard, guidePages } from './helpui.js';
 
 const GROUPS = [
@@ -29,6 +30,7 @@ const GROUPS = [
   ['📝 To-do', todo],
   ['👤 Profiles & pictures', profileCmds],
   ['🎭 Fun', fun],
+  ['🎵 Music', music],
   ['🛡️ Protection, backups & settings', admin],
 ];
 

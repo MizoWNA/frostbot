@@ -76,6 +76,7 @@ export const CATEGORY_INFO = {
   '📝 To-do': { emoji: '📝', color: 0x57f287, blurb: 'Your own private to-do list. Nobody else can see or change it.' },
   '👤 Profiles & pictures': { emoji: '👤', color: 0x00a8fc, blurb: 'Full-size avatars and banners, profile cards, meme captions and speech bubbles.' },
   '🎭 Fun': { emoji: '🎭', color: 0xeb459e, blurb: 'asialock: make someone type exactly like asia (typos included).' },
+  '🎵 Music': { emoji: '🎵', color: 0x1db954, blurb: 'Song lyrics (karaoke coming later).' },
   '🛡️ Protection, backups & settings': { emoji: '🛡️', color: 0xa78bfa, blurb: 'Anti-nuke, new-account checks, backups, restore, the mirror and settings.' },
 };
 
@@ -87,6 +88,7 @@ const EXAMPLES = {
   bubble: ['bubble (replying to a picture)', 'bubble white flip'],
   asialock: ['asialock @Steve', 'asialock @Steve 4 30m', 'asialock default 3', 'asialock try 5 hello everyone'],
   unasialock: ['unasialock @Steve'],
+  lyrics: ['lyrics mr brightside', 'lyrics blinding lights - the weeknd'],
   kick: ['kick @Steve spamming in #general'],
   ban: ['ban @Steve 1d raiding', 'ban 123456789012345678 alt account'],
   timeout: ['timeout @Steve 1h arguing after a warning', 'to @Steve 10m'],
