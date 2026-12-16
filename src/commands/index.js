@@ -14,6 +14,7 @@ import frost from './frost.js';
 import todo from './todo.js';
 import hall from './hall.js';
 import mathCmds from './math.js';
+import fun from './fun.js';
 import { sendPaged, helpPages, commandCard, guidePages } from './helpui.js';
 
 const GROUPS = [
@@ -25,6 +26,7 @@ const GROUPS = [
   ['🏆 Halls', hall],
   ['🧮 Math', mathCmds],
   ['📝 To-do', todo],
+  ['🎭 Fun', fun],
   ['🛡️ Protection, backups & settings', admin],
 ];
 

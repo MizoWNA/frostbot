@@ -4,6 +4,7 @@ import { TOKEN, PREFIX, MAIN_GUILD_ID, MIRROR_GUILD_ID } from './config.js';
 import { sql } from './db.js';
 import { loadSettings, getNum } from './settings.js';
 import { handleCommand } from './commands/index.js';
+import { initSpeechLocks, onLockedMessage } from './features/speechlock.js';
 import * as mirror from './features/mirror.js';
 import { onAuditEntry, loadTrusted } from './features/antinuke.js';
 import { checkNewAccount } from './features/newAccounts.js';
@@ -57,6 +58,7 @@ client.once(Events.ClientReady, async () => {
   if (MIRROR_GUILD_ID && !client.guilds.cache.has(MIRROR_GUILD_ID)) console.warn(`[ready] not in the mirror server (${MIRROR_GUILD_ID}) yet`);
 
   await mirror.initMirror(client);
+  await initSpeechLocks().catch((e) => console.error('[asialock] init failed:', e.message));
   if (!main) return;
 
   await main.members.fetch();
@@ -86,6 +88,7 @@ client.once(Events.ClientReady, async () => {
 
 client.on(Events.MessageCreate, (msg) => {
   handleCommand(msg).catch((e) => console.error('[command]', e));
+  onLockedMessage(msg, PREFIX).catch((e) => console.error('[asialock]', e.message));
   mirror.onMessage(msg);
   onStickyChannelMessage(msg);
   onMcChatMessage(msg).catch((e) => console.error('[mcchat]', e.message));

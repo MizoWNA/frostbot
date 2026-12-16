@@ -385,3 +385,15 @@ create table if not exists frostbot.tex_macros (
   updated_at timestamptz not null default now(),
   primary key (user_id, name)
 );
+
+-- `frst asialock`: members whose messages get re-posted rewritten (style + typo level), until removed / expiry.
+create table if not exists frostbot.speech_locks (
+  guild_id   text not null,
+  user_id    text not null,
+  style      text not null default 'asia',
+  level      integer not null default 2,
+  locked_by  text,
+  expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  primary key (guild_id, user_id)
+);
