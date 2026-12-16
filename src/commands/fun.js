@@ -9,12 +9,9 @@ import { getSetting, setSetting } from '../settings.js';
 const defaultLevel = (guildId) => Number(getSetting(guildId, 'asialock_level')) || 2;
 
 /** Mods can lock people below them (or themselves); nobody can lock the owner or a bot. */
+// Anyone can be asialocked (owner and higher roles included); only bots are off limits.
 function lockError(ctx, target) {
-  const g = ctx.guild;
   if (target.user.bot) return 'Bots already type perfectly.';
-  if (target.id === ctx.member.id) return null;
-  if (target.id === g.ownerId) return 'The owner is immune.';
-  if (ctx.member.id !== g.ownerId && target.roles.highest.position >= ctx.member.roles.highest.position) return `${target} is at or above your role.`;
   return null;
 }
 
