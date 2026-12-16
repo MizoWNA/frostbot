@@ -68,12 +68,12 @@ const SINCE = {
  * Top members by messages (Discord + Minecraft) for 'today' | 'week' | 'all'. All-time also adds
  * the messages from before the nuke (imported from Engauge). Hidden members are left out.
  */
-export const messageBoard = (period = 'all', limit = 10) => sql`
+export const messageBoard = (period = 'all', limit = 10, { prenuke = true } = {}) => sql`
   with c as (
     select discord_id, sum(discord)::int as discord, sum(mc)::int as mc
     from frostbot.msg_counts where day >= ${SINCE[period] ?? SINCE.all} group by discord_id
   ), p as (
-    select discord_id, prenuke from frostbot.msg_prenuke where ${period === 'all'} and prenuke > 0
+    select discord_id, prenuke from frostbot.msg_prenuke where ${period === 'all' && prenuke} and prenuke > 0
   )
   select coalesce(c.discord_id, p.discord_id) as discord_id, coalesce(c.discord, 0) as discord, coalesce(c.mc, 0) as mc,
          coalesce(p.prenuke, 0) as prenuke, (coalesce(c.discord, 0) + coalesce(c.mc, 0) + coalesce(p.prenuke, 0))::int as total

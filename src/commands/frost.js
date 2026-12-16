@@ -35,6 +35,7 @@ async function inServer(guild, rows, everyone, n = 10) {
 /** `lb [today|week|all|playtime] [--all]` */
 async function leaderboard(ctx) {
   const everyone = takeFlag(ctx.args, '--all') || takeFlag(ctx.args, '-a') || takeFlag(ctx.args, '--everyone');
+  const noNuke = takeFlag(ctx.args, '--new') || takeFlag(ctx.args, '--nonuke') || takeFlag(ctx.args, '--no-nuke');
   const who = everyone ? ' · everyone, incl. left & banned' : '';
   const arg = ctx.args[0]?.toLowerCase();
   if (arg === 'backfill') {
@@ -67,12 +68,13 @@ async function leaderboard(ctx) {
     return reply(ctx.msg, 'frost', lines.join('\n'), `⏱️ Playtime leaderboard${who}`);
   }
   const period = PERIODS[arg] ?? 'all';
-  const rows = await inServer(ctx.guild, await messageBoard(period, 100), everyone);
-  const title = `❄️ Frost leaderboard · ${period === 'today' ? 'today' : period === 'week' ? 'last 7 days' : 'all time'}${who}`;
+  const rows = await inServer(ctx.guild, await messageBoard(period, 100, { prenuke: !noNuke }), everyone);
+  const title = `❄️ Frost leaderboard · ${period === 'today' ? 'today' : period === 'week' ? 'last 7 days' : noNuke ? 'since the nuke' : 'all time'}${who}`;
   if (!rows.length) return reply(ctx.msg, 'frost', 'No messages counted yet.', title);
   const lines = rows.map((r, i) => `${MEDALS[i] ?? `**${i + 1}.**`} <@${r.discord_id}> · **${r.total.toLocaleString('en-US')}** (${r.discord} Discord · ${r.mc} Minecraft${r.prenuke ? ` · ${r.prenuke.toLocaleString('en-US')} before the nuke` : ''})`);
   const b = await backfillStatus();
-  const note = (b.state === 'done' ? '' : ' Old messages are still being counted.') + (everyone ? '' : ' `--all` includes people who left or were banned.');
+  const note = (b.state === 'done' ? '' : ' Old messages are still being counted.') + (everyone ? '' : ' `--all` includes people who left or were banned.')
+    + (period === 'all' && !noNuke ? ' Includes messages from before the nuke; `--new` leaves them out.' : '');
   return reply(ctx.msg, 'frost', `${lines.join('\n')}\n\n-# Discord messages + Minecraft chat.${note} \`${ctx.prefix} lb today|week|playtime\``, title);
 }
 
@@ -153,7 +155,7 @@ export default [
     aliases: ['lb', 'top'],
     perm: null,
     desc: 'The Frost leaderboard: Discord messages + Minecraft chat (or playtime)',
-    usage: 'lb [today|week|all|playtime] [--all] · admins: lb hide|unhide @user, lb hidden',
+    usage: 'lb [today|week|all|playtime] [--all] [--new] · admins: lb hide|unhide @user, lb hidden',
     run: leaderboard,
   },
 ];
