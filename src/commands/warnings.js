@@ -5,7 +5,7 @@ import { addWarning, listWarnings, getWarning, removeWarning, clearWarnings, ref
 import { downloadAttachments, uploadLimit } from '../features/mirror.js';
 
 /** Pictures/files attached to the command message, re-uploaded by the bot so they stay as proof. */
-async function proofFiles(ctx) {
+export async function proofFiles(ctx) {
   if (!ctx.msg.attachments.size) return { files: [], note: '' };
   const { files, skipped } = await downloadAttachments(ctx.msg.attachments, uploadLimit(ctx.guild));
   const note = [files.length && `📎 ${files.length} proof file(s) kept.`, skipped.length && `-# Couldn't keep (too big or failed): ${skipped.map((a) => a.name).join(', ')}`].filter(Boolean).join('\n');

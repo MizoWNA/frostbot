@@ -2,6 +2,7 @@ import { PermissionFlagsBits as P, ChannelType } from 'discord.js';
 import { isAdmin } from '../perms.js';
 import { embed, reply, modlog, parseDuration, fmtDuration, resolveMember, resolveUser, resolveChannel, resolveRole, hierarchyError, parseIntStrict } from '../util.js';
 import { getSetting, setSetting } from '../settings.js';
+import { proofFiles } from './warnings.js';
 
 const MAX_TIMEOUT = 28 * 86_400_000;
 
@@ -38,8 +39,16 @@ async function target(ctx, usage, { allowSelf = false } = {}) {
   return m;
 }
 
-const log = (ctx, color, title, lines) =>
-  modlog(ctx.guild, embed(color, [...lines, `**Mod:** ${ctx.member} (\`${ctx.member.id}\`)`, `**Where:** ${ctx.msg.channel}`].join('\n'), title));
+const log = (ctx, color, title, lines, files = []) =>
+  modlog(
+    ctx.guild,
+    embed(color, [...lines, files.length && `**Proof:** ${files.length} file(s) attached`, `**Mod:** ${ctx.member} (\`${ctx.member.id}\`)`, `**Where:** ${ctx.msg.channel}`].filter(Boolean).join('\n'), title),
+    files,
+  );
+
+/** Reply to the command with the proof pictures re-uploaded underneath (kick/ban/timeout). */
+const replyProof = (ctx, color, text, proof) =>
+  ctx.msg.reply({ embeds: [embed(color, proof.note ? `${text}\n${proof.note}` : text)], files: proof.files, allowedMentions: { repliedUser: false } });
 
 const dm = (user, text) => user.send(text).catch(() => false);
 
@@ -47,22 +56,23 @@ export default [
   {
     name: 'kick',
     perm: P.KickMembers,
-    usage: 'kick @user [reason]',
+    usage: 'kick @user [reason]  (attach pictures for proof)',
     desc: 'Kick a member',
     async run(ctx) {
       const m = await target(ctx, ctx.usage);
       if (!m) return;
       const reason = ctx.args.slice(1).join(' ') || 'No reason given';
+      const proof = await proofFiles(ctx);
       await dm(m, `You were kicked from **${ctx.guild.name}**: ${reason}`);
       await m.kick(`${ctx.member.user.tag}: ${reason}`);
-      await reply(ctx.msg, 'ok', `👢 Kicked **${m.user.tag}**. ${reason}`);
-      await log(ctx, 'warn', 'Member kicked', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**Reason:** ${reason}`]);
+      await replyProof(ctx, 'ok', `👢 Kicked **${m.user.tag}**. ${reason}`, proof);
+      await log(ctx, 'warn', 'Member kicked', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**Reason:** ${reason}`], proof.files);
     },
   },
   {
     name: 'ban',
     perm: P.BanMembers,
-    usage: 'ban @user|id [1d (delete msgs)] [reason]',
+    usage: 'ban @user|id [1d (delete msgs)] [reason]  (attach pictures for proof)',
     desc: 'Ban a member (or any user id); optionally delete up to 7d of their messages',
     async run(ctx) {
       const member = await resolveMember(ctx.guild, ctx.args[0]);
@@ -80,10 +90,11 @@ export default [
         rest = rest.slice(1);
       }
       const reason = rest.join(' ') || 'No reason given';
+      const proof = await proofFiles(ctx);
       if (member) await dm(user, `You were banned from **${ctx.guild.name}**: ${reason}`);
       await ctx.guild.bans.create(user.id, { reason: `${ctx.member.user.tag}: ${reason}`, deleteMessageSeconds: deleteSecs });
-      await reply(ctx.msg, 'ok', `🔨 Banned **${user.tag}**. ${reason}${deleteSecs ? ` (deleted ${fmtDuration(deleteSecs * 1000)} of messages)` : ''}`);
-      await log(ctx, 'bad', 'Member banned', [`**User:** ${user.tag} (\`${user.id}\`)`, `**Reason:** ${reason}`]);
+      await replyProof(ctx, 'ok', `🔨 Banned **${user.tag}**. ${reason}${deleteSecs ? ` (deleted ${fmtDuration(deleteSecs * 1000)} of messages)` : ''}`, proof);
+      await log(ctx, 'bad', 'Member banned', [`**User:** ${user.tag} (\`${user.id}\`)`, `**Reason:** ${reason}`], proof.files);
     },
   },
   {
@@ -106,7 +117,7 @@ export default [
     name: 'timeout',
     aliases: ['mute', 'to'],
     perm: P.ModerateMembers,
-    usage: 'timeout @user <10m|2h|1d> [reason]',
+    usage: 'timeout @user <10m|2h|1d> [reason]  (attach pictures for proof)',
     desc: 'Time a member out (max 28d)',
     async run(ctx) {
       const m = await target(ctx, ctx.usage);
@@ -115,10 +126,11 @@ export default [
       if (!ms) return reply(ctx.msg, 'bad', `Give a duration like \`10m\`, \`2h\`, \`1d\`.\nUsage: \`${ctx.usage}\``);
       if (ms > MAX_TIMEOUT) return reply(ctx.msg, 'bad', 'Discord caps timeouts at 28 days.');
       const reason = ctx.args.slice(2).join(' ') || 'No reason given';
+      const proof = await proofFiles(ctx);
       await m.timeout(ms, `${ctx.member.user.tag}: ${reason}`);
       await dm(m, `You were timed out in **${ctx.guild.name}** for ${fmtDuration(ms)}: ${reason}`);
-      await reply(ctx.msg, 'ok', `🔇 Timed out **${m.user.tag}** for **${fmtDuration(ms)}**. ${reason}`);
-      await log(ctx, 'warn', 'Member timed out', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**For:** ${fmtDuration(ms)}`, `**Reason:** ${reason}`]);
+      await replyProof(ctx, 'ok', `🔇 Timed out **${m.user.tag}** for **${fmtDuration(ms)}**. ${reason}`, proof);
+      await log(ctx, 'warn', 'Member timed out', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**For:** ${fmtDuration(ms)}`, `**Reason:** ${reason}`], proof.files);
     },
   },
   {
