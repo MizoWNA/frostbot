@@ -15,7 +15,7 @@ import { sql } from '../db.js';
 import { MAIN_GUILD_ID } from '../config.js';
 import { setSetting, getSetting } from '../settings.js';
 import { COLORS } from '../util.js';
-import { MESSAGE_TYPES, enqueue, shouldMirror, linksFor, mirrorInOrder, mirrorEnabled, hookStats, packEntry, sendPack, PACK_MAX, PACK_CHARS } from './mirror.js';
+import { MESSAGE_TYPES, enqueue, shouldMirror, linksFor, mirrorInOrder, mirrorEnabled, hookStats, packEntry, sendPack, PACK_MAX, PACK_CHARS, DELETED } from './mirror.js';
 import { registerSticky, updateSticky } from './sticky.js';
 
 const CONCURRENCY = Number(process.env.HISTORY_CONCURRENCY ?? 4);
@@ -121,6 +121,7 @@ async function backfillChannel(ch, row) {
         if (stopRequested) return; // shutting down: don't advance past unsent messages
         seen++;
         const link = links.get(m.id);
+        if (link === DELETED) { cursor = m.id; continue; } // staff took it out of the mirror on purpose
         // Old bot/webhook posts (pokedex, games…) aren't worth the time. Ones already mirrored
         // live are still moved into place so they don't sit out of order.
         const wanted = shouldMirror(m) && (!m.author?.bot || link);

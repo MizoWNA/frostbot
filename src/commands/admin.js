@@ -6,7 +6,7 @@ import { addBypass, removeBypass } from '../features/newAccounts.js';
 import { setTrusted, trustedList, isFrozen } from '../features/antinuke.js';
 import { generateDump, latestDump, dumpToText, parseDump, dumpSummary, dumpFileName } from '../features/dump.js';
 import { restore, PARTS, restoreRunning } from '../features/restore.js';
-import { mirrorStats, mirrorEnabled, syncStructure, syncRoles, syncMirrorAccess, getMirrorRow, pendingJobs, cleanupTemporary } from '../features/mirror.js';
+import { mirrorStats, mirrorEnabled, syncStructure, syncRoles, syncMirrorAccess, getMirrorRow, pendingJobs, cleanupTemporary, findMirrorCopy, deleteFromMirror, isPack } from '../features/mirror.js';
 import { startHistory, stopHistory, historyStatus, setSkipped, setPacked, refreshHistoryPanel } from '../features/history.js';
 import { refreshBoard } from '../features/warnings.js';
 
@@ -248,6 +248,48 @@ export default [
   },
 
   // ---------------- mirror ----------------
+  {
+    name: 'mirrordelete',
+    aliases: ['mdel', 'mirrordel', 'mdelete'],
+    perm: 'admin',
+    fromMirror: true,
+    usage: 'mdel <message link> [card #|all]  (or reply to the message with: mdel)',
+    desc: 'Delete a message from the mirror server for good (works with main or mirror links; card # for archive packs)',
+    async run(ctx) {
+      const done = async (color, text) => {
+        const r = await reply(ctx.msg, color, text);
+        // Keep the channel clean: the command and the answer vanish after a bit.
+        setTimeout(() => { r.delete().catch(() => {}); ctx.msg.delete().catch(() => {}); }, color === 'ok' ? 6000 : 15000);
+      };
+      const link = ctx.args.find((a) => /discord(?:app)?\.com\/channels\//.test(a));
+      const card = parseIntStrict(ctx.args.find((a) => /^\d{1,2}$/.test(a)) ?? '');
+      const ref = ctx.msg.reference;
+      let ids = null;
+      if (link) {
+        const m = link.match(/channels\/(\d+)\/(\d+)\/(\d+)/);
+        if (m) ids = { guildId: m[1], channelId: m[2], messageId: m[3] };
+      } else if (ref?.messageId) {
+        ids = { guildId: ref.guildId ?? ctx.msg.guild.id, channelId: ref.channelId, messageId: ref.messageId };
+      }
+      if (!ids) return done('bad', `Reply to the message with \`${ctx.prefix} mdel\`, or give its link.\nUsage: \`${ctx.usage}\``);
+      const { mirrorMsg, error } = await findMirrorCopy(ids.guildId, ids.channelId, ids.messageId);
+      if (error) return done('bad', error);
+      const all = ctx.args.some((a) => a.toLowerCase() === 'all');
+      if (isPack(mirrorMsg) && mirrorMsg.embeds.length > 1 && !card && !all) {
+        const list = mirrorMsg.embeds.map((e, i) => `**${i + 1}.** ${e.author?.name ?? '?'}: ${(e.description ?? '').replace(/\s+/g, ' ').slice(0, 60)}`).join('\n');
+        return done('warn', `That's an archive pack with ${mirrorMsg.embeds.length} old messages. Add the card number to delete just one, or \`all\` for the whole pack:\n${list}`);
+      }
+      if (card && isPack(mirrorMsg) && card > mirrorMsg.embeds.length) return done('bad', `That pack only has ${mirrorMsg.embeds.length} card(s).`);
+      let what;
+      try {
+        what = await deleteFromMirror(mirrorMsg, isPack(mirrorMsg) ? card : null);
+      } catch (e) {
+        return done('bad', `Couldn't delete it: ${e.message}`);
+      }
+      await done('ok', `🗑️ Deleted ${what} from the mirror's #${mirrorMsg.channel.name}.`);
+      await modlog(ctx.guild, embed('info', `🗑️ ${ctx.member} deleted ${what} from the mirror's #${mirrorMsg.channel.name} (sent <t:${Math.floor(mirrorMsg.createdTimestamp / 1000)}:f>).`));
+    },
+  },
   {
     name: 'mirror',
     perm: P.Administrator,

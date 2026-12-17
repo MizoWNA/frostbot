@@ -593,7 +593,7 @@ export function onEdit(oldMsg, newMsg) {
   if (!newMsg.guild || newMsg.guild.id !== MAIN_GUILD_ID || !mirrorEnabled()) return;
   enqueue(newMsg.channel.id, async () => {
     const row = await getMsg(newMsg.id);
-    if (!row) return;
+    if (!row || row.mirror_id === DELETED) return;
     if (newMsg.partial) newMsg = await newMsg.fetch().catch(() => null);
     if (!newMsg || oldMsg.content === newMsg.content) return; // embed-unfurl updates, not real edits
     const { hook } = await ensureMirrorChannel(newMsg.channel);
@@ -606,12 +606,58 @@ export function onDelete(message) {
   if (!message.guild || message.guild.id !== MAIN_GUILD_ID || !mirrorEnabled()) return;
   enqueue(message.channel.id, async () => {
     const row = await getMsg(message.id);
-    if (!row) return;
+    if (!row || row.mirror_id === DELETED) return;
     const chanRow = chans.get(row.main_channel_id);
     const mirrorCh = chanRow && mirrorGuild().channels.cache.get(chanRow.mirror_channel_id);
     const m = await mirrorCh?.messages.fetch(row.mirror_id).catch(() => null);
     await m?.react(TRASH).catch(() => {});
   });
+}
+
+// ---------- staff delete: take a message out of the mirror for good ----------
+
+/** mirror_id of a link whose copy staff deleted (so edits, deletes and the history backfill leave it alone). */
+export const DELETED = 'deleted';
+
+/**
+ * Find the mirror copy for a main or mirror message (by guild/channel/message id).
+ * Returns { mirrorMsg } or { error }.
+ */
+export async function findMirrorCopy(guildId, channelId, messageId) {
+  const mg = mirrorGuild();
+  if (!mg) return { error: "I'm not in the mirror server." };
+  if (guildId === MIRROR_GUILD_ID) {
+    const ch = mg.channels.cache.get(channelId);
+    const m = await ch?.messages.fetch(messageId).catch(() => null);
+    return m ? { mirrorMsg: m } : { error: "Couldn't find that message in the mirror." };
+  }
+  if (guildId !== MAIN_GUILD_ID) return { error: 'That link is not from the main or the mirror server.' };
+  const row = await getMsg(messageId);
+  if (!row) return { error: "That message has no copy in the mirror (not mirrored, or the link was forgotten). Use the mirror message's own link instead." };
+  if (row.mirror_id === DELETED) return { error: 'Its mirror copy was already deleted.' };
+  const ch = mg.channels.cache.get(chans.get(row.main_channel_id)?.mirror_channel_id);
+  const m = await ch?.messages.fetch(row.mirror_id).catch(() => null);
+  return m ? { mirrorMsg: m } : { error: "The mirror copy is already gone." };
+}
+
+/** Archive packs ("Frost Archive" cards): one webhook message holding several old messages. */
+export const isPack = (m) => Boolean(m.webhookId) && m.author.username === 'Frost Archive' && m.embeds.length > 0;
+
+/**
+ * Delete a mirror message, or one card of an archive pack (card is 1-based).
+ * Returns a short description of what was removed.
+ */
+export async function deleteFromMirror(mirrorMsg, card) {
+  if (isPack(mirrorMsg) && card && mirrorMsg.embeds.length > 1) {
+    const row = [...chans.values()].find((r) => r.mirror_channel_id === mirrorMsg.channelId);
+    if (!row?.webhook_id || row.webhook_id !== mirrorMsg.webhookId) throw new Error("that pack was posted by an old webhook, so I can only delete the whole pack (leave out the card number)");
+    const keep = mirrorMsg.embeds.filter((_, i) => i !== card - 1).map((e) => e.toJSON());
+    await hookClient(row.webhook_id, row.webhook_token).editMessage(mirrorMsg.id, { embeds: keep });
+    return `card ${card} (${mirrorMsg.embeds[card - 1].author?.name ?? 'unknown'})`;
+  }
+  await mirrorMsg.delete();
+  await sql`update frostbot.mirror_messages set mirror_id = ${DELETED} where mirror_id = ${mirrorMsg.id}`;
+  return isPack(mirrorMsg) ? `the whole pack (${mirrorMsg.embeds.length} cards)` : `the message by **${mirrorMsg.author.username}**`;
 }
 
 /** main message ids → existing mirror links, for one batch (one query instead of 100). */
