@@ -3,14 +3,49 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { sql } from '../db.js';
 import { font } from './quotecard.js';
+import { getSetting, setSetting } from '../settings.js';
+import { MAIN_GUILD_ID } from '../config.js';
 
 // What counts as an incident: this many of a thing in someone else's chunk.
 const LIMITS = { break: 15, open: 3, kill_villager: 1, kill_pet: 1, tnt: 1, fire: 1, lava: 1 };
 const LABEL = { break: 'blocks broken', open: 'containers opened', kill_villager: 'villagers killed', kill_pet: 'pets killed', tnt: 'TNT placed', fire: 'fires lit', lava: 'lava poured' };
 const MIN_BUILD = 20; // places in a chunk before it counts as someone's build
 
+// ---------- housemates: people who live together aren't raiding each other ----------
+
+/** Groups as arrays of Minecraft uuids (setting raid_groups). */
+export const loadGroups = () => JSON.parse(getSetting(MAIN_GUILD_ID, 'raid_groups') ?? '[]');
+const saveGroups = (g) => setSetting(MAIN_GUILD_ID, 'raid_groups', JSON.stringify(g.filter((x) => x.length > 1)));
+
+/** Minecraft names → { uuid, name }; names not found come back in `missing`. */
+export async function resolveNames(names) {
+  const rows = await sql`select mc_uuid, mc_name from frostbot.mc_stats where lower(mc_name) in ${sql(names.map((n) => n.toLowerCase()))}`;
+  const found = names.map((n) => rows.find((r) => r.mc_name.toLowerCase() === n.toLowerCase())).filter(Boolean);
+  return { found: found.map((r) => ({ uuid: r.mc_uuid, name: r.mc_name })), missing: names.filter((n) => !rows.some((r) => r.mc_name.toLowerCase() === n.toLowerCase())) };
+}
+
+/** Put these players in one household (joins any household one of them is already in). */
+export async function groupTogether(uuids) {
+  const groups = loadGroups();
+  const merged = new Set(uuids);
+  const rest = groups.filter((g) => (g.some((u) => merged.has(u)) ? (g.forEach((u) => merged.add(u)), false) : true));
+  await saveGroups([...rest, [...merged]]);
+  return [...merged];
+}
+
+/** Take one player out of their household. Returns false if they weren't in one. */
+export async function ungroup(uuid) {
+  const groups = loadGroups();
+  if (!groups.some((g) => g.includes(uuid))) return false;
+  await saveGroups(groups.map((g) => g.filter((u) => u !== uuid)));
+  return true;
+}
+
 /** Incidents in the last `days` days: a player acting in a chunk another player built. */
 export async function findRaids(days, { who, dim = 'world' } = {}) {
+  const home = new Map(); // uuid → household id (the first member's uuid)
+  for (const g of loadGroups()) for (const u of g) home.set(u, g[0]);
+  const hid = (u) => home.get(u) ?? u;
   const builds = await sql`
     select cx, cz, mc_uuid, max(mc_name) name, sum(n)::int places from frostbot.mc_grief
     where kind = 'place' and dim = ${dim} group by cx, cz, mc_uuid having sum(n) >= 5`;
@@ -18,7 +53,10 @@ export async function findRaids(days, { who, dim = 'world' } = {}) {
   for (const b of builds) {
     const k = `${b.cx},${b.cz}`;
     if (!byChunk.has(k)) byChunk.set(k, []);
-    byChunk.get(k).push(b);
+    const list = byChunk.get(k);
+    const have = list.find((x) => x.mc_uuid === hid(b.mc_uuid));
+    if (have) have.places += b.places; // same household: one builder
+    else list.push({ ...b, mc_uuid: hid(b.mc_uuid) });
   }
   const acts = await sql`
     select cx, cz, mc_uuid, max(mc_name) name, kind, sum(n)::int n, max(bucket) last from frostbot.mc_grief
@@ -31,9 +69,9 @@ export async function findRaids(days, { who, dim = 'world' } = {}) {
     const here = byChunk.get(`${a.cx},${a.cz}`);
     if (!here) continue; // nobody built here: wild land
     const total = here.reduce((s, b) => s + b.places, 0);
-    const mine = here.find((b) => b.mc_uuid === a.mc_uuid)?.places ?? 0;
+    const mine = here.find((b) => b.mc_uuid === hid(a.mc_uuid))?.places ?? 0;
     if (mine >= 50 || mine / total >= 0.2) continue; // their own build (or shared)
-    const owner = here.filter((b) => b.mc_uuid !== a.mc_uuid).sort((x, y) => y.places - x.places)[0];
+    const owner = here.filter((b) => b.mc_uuid !== hid(a.mc_uuid)).sort((x, y) => y.places - x.places)[0];
     if (!owner || owner.places < MIN_BUILD) continue;
     const key = `${a.mc_uuid}>${owner.mc_uuid}`;
     const r = out.get(key) ?? { player: a.name, uuid: a.mc_uuid, owner: owner.name, ownerUuid: owner.mc_uuid, chunks: new Map(), what: {}, last: a.last };
