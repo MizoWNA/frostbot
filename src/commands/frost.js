@@ -8,8 +8,7 @@ import { isAdmin } from '../perms.js';
 import { mcServerState } from '../features/mcchat.js';
 import {
   messageBoard, playtimeBoard, profile, playtimeRoles, encodePlaytimeRoles, syncPlaytimeRoles, startBackfill, backfillStatus,
-  hideFromBoard, unhideFromBoard, hiddenFromBoard,
-} from '../features/frostboard.js';
+  hideFromBoard, unhideFromBoard, hiddenFromBoard, inServer } from '../features/frostboard.js';
 
 const TICKS_PER_HOUR = 72_000;
 const hours = (ticks) => {
@@ -19,19 +18,6 @@ const hours = (ticks) => {
 const face = (name, skin) => `https://mc-heads.net/avatar/${encodeURIComponent(skin || name || 'MHF_Steve')}/128`;
 const MEDALS = ['🥇', '🥈', '🥉'];
 const PERIODS = { today: 'today', day: 'today', daily: 'today', week: 'week', weekly: 'week', all: 'all', alltime: 'all' };
-
-/**
- * Keeps the first `n` rows whose member is still in the server (unless `everyone`): people who
- * left or were banned drop off the board but keep their counts.
- */
-async function inServer(guild, rows, everyone, n = Infinity) {
-  if (everyone) return rows.slice(0, n);
-  const missing = rows.map((r) => r.discord_id).filter((id) => !guild.members.cache.has(id));
-  for (let i = 0; i < missing.length; i += 100) {
-    await guild.members.fetch({ user: missing.slice(i, i + 100) }).catch(() => null);
-  }
-  return rows.filter((r) => guild.members.cache.has(r.discord_id)).slice(0, n);
-}
 
 const PER_PAGE = 10;
 const BOARD_ROWS = 500;

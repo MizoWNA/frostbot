@@ -371,9 +371,23 @@ export function initFrostboard(client) {
 
 export const flushMessageCounts = flushCounts;
 
-/** One member's message stats for the profile card: totals, all-time rank and the last 30 days. */
-export async function memberStats(discordId) {
-  const board = await messageBoard('all', 100_000);
+/**
+ * Keeps the first `n` rows whose member is still in the server (unless `everyone`): people who
+ * left or were banned drop off the board but keep their counts.
+ */
+export async function inServer(guild, rows, everyone, n = Infinity) {
+  if (everyone) return rows.slice(0, n);
+  const missing = rows.map((r) => r.discord_id).filter((id) => !guild.members.cache.has(id));
+  for (let i = 0; i < missing.length; i += 100) {
+    await guild.members.fetch({ user: missing.slice(i, i + 100) }).catch(() => null);
+  }
+  return rows.filter((r) => guild.members.cache.has(r.discord_id)).slice(0, n);
+}
+
+/** One member's message stats for the profile card: totals, all-time rank and the last 30 days. The rank counts the same people as `frst lb` (current members only). */
+export async function memberStats(discordId, guild) {
+  const all = await messageBoard('all', 100_000);
+  const board = guild ? await inServer(guild, all, false) : all;
   const idx = board.findIndex((r) => r.discord_id === discordId);
   const mine = idx >= 0 ? board[idx] : null;
   const [w] = await sql`select coalesce(sum(discord + mc) filter (where day >= (now() at time zone 'utc')::date - 6), 0)::int as week,

@@ -72,7 +72,7 @@ async function card(ctx) {
   const m = t.member;
   ctx.msg.channel.sendTyping().catch(() => {});
   const user = await m.user.fetch(true).catch(() => m.user);
-  const [stats, mc] = await Promise.all([memberStats(m.id), profile({ discordId: m.id }).catch(() => null)]);
+  const [stats, mc] = await Promise.all([memberStats(m.id, ctx.guild), profile({ discordId: m.id }).catch(() => null)]);
   const top = m.roles.cache.filter((r) => r.id !== ctx.guild.id && !r.managed && !/^-+.*-+$/.test(r.name.trim())).sort((a, b) => b.position - a.position).first();
   const png = await renderProfileCard({
     name: m.displayName,
