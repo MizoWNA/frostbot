@@ -53,6 +53,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
 
     private final SecureRandom random = new SecureRandom();
     private Bridge bridge;
+    private Grief grief;
     private LinkGate gate;
     private News news;
     private boolean chatBridge;
@@ -97,12 +98,15 @@ public final class Frostonia extends JavaPlugin implements Listener {
         });
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(new Stats(this, bridge), this);
+        grief = new Grief(this, bridge);
+        getServer().getPluginManager().registerEvents(grief, this);
         Bukkit.getScheduler().runTaskTimer(this, this::publishOnline, 20L, 15 * 20L);
     }
 
     @Override
     public void onDisable() {
         if (bridge == null) return;
+        if (grief != null) grief.flush();
         if (!chatBridge) {
             bridge.stop();
             return;

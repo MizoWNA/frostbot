@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'net.frostonia'
-version = '1.7.0'
+version = '1.8.0'
 
 // Same target as Matchbox: Java 25 bytecode (the host runs Java 25+ for Paper 26.x).
 tasks.withType(JavaCompile).configureEach {

@@ -7,6 +7,7 @@ import { modRoleOf } from '../features/mirror.js';
 import { isMod, isAdmin, adminRoleOf } from '../perms.js';
 import moderation from './moderation.js';
 import warnings from './warnings.js';
+import grief from './grief.js';
 import admin from './admin.js';
 import info from './info.js';
 import matchbox from './matchbox.js';
@@ -23,7 +24,7 @@ const GROUPS = [
   ['🔨 Moderation', moderation],
   ['⚠️ Warnings', warnings],
   ['📄 Info', info],
-  ['⛏️ Minecraft', matchbox],
+  ['⛏️ Minecraft', [...matchbox, ...grief]],
   ['❄️ Frost leaderboard', frost],
   ['🏆 Halls', hall],
   ['🧮 Math', mathCmds],
