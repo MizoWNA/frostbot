@@ -43,8 +43,15 @@ commands:
     description: Show or change the /home cooldown, or reset a player's
     usage: /homecooldown [time|off|reset <player>]
     permission: frostonia.home.admin
+  frostmap:
+    description: Draw the terrain map the bot uses for raids and homes (takes a few minutes)
+    usage: /frostmap [pixels]
+    permission: frostonia.map.admin
 
 permissions:
+  frostonia.map.admin:
+    description: Make the world map
+    default: op
   frostonia.link.bypass:
     description: Play without linking a Discord account (ops don't get this automatically)
     default: false

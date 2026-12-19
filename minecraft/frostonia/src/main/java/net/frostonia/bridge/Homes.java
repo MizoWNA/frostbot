@@ -74,6 +74,7 @@ final class Homes implements TabExecutor {
             + l.getX() + ";" + l.getY() + ";" + l.getZ() + ";" + l.getYaw() + ";" + l.getPitch());
         p.sendMessage(Component.text("Home set at " + l.getBlockX() + " " + l.getBlockY() + " " + l.getBlockZ()
             + ". Use /home to come back here.", NamedTextColor.GREEN));
+        if (plugin.worldMap != null) plugin.worldMap.publishHome(p);
     }
 
     private void home(CommandSender sender) {

@@ -1,8 +1,22 @@
 import { AttachmentBuilder } from 'discord.js';
 import { embed, reply, parseIntStrict, truncate } from '../util.js';
-import { findRaids, describe, where, renderRaidMap, loadGroups, resolveNames, groupTogether, ungroup } from '../features/grief.js';
+import { findRaids, describe, where, renderRaidMap, renderMap, loadBase, loadHomes, loadGroups, resolveNames, groupTogether, ungroup } from '../features/grief.js';
 
 export default [
+  {
+    name: 'map',
+    aliases: ['worldmap'],
+    perm: 'mod',
+    usage: 'map [raids]',
+    desc: 'The world map with everyone\'s home on it (add "raids" for recent raids too). Mods only: it shows where people live.',
+    async run(ctx) {
+      const withRaids = ctx.args[0]?.toLowerCase() === 'raids';
+      const [base, homes, raids] = await Promise.all([loadBase(), loadHomes(), withRaids ? findRaids(7) : []]);
+      const sub = `${homes.length} home(s)${withRaids ? ` · ${raids.length} raid case(s), last 7 days` : ''}${base ? ` · terrain from ${base.at.toISOString().slice(0, 10)}` : ''}`;
+      const png = await renderMap({ raids, homes, base, title: 'Frostonia', subtitle: sub });
+      await ctx.msg.reply({ files: [new AttachmentBuilder(png, { name: 'map.png' })], allowedMentions: { repliedUser: false } });
+    },
+  },
   {
     name: 'raids',
     aliases: ['grief', 'raidmap'],
