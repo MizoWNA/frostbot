@@ -83,7 +83,11 @@ function vocaEntries(song) {
     source: 'VocaDB',
     url: `https://vocadb.net/S/${song.id}`,
     songId: song.id,
-    rank: l.translationType === 'Original' ? 0 : l.translationType === 'Romanized' ? 1 : 2,
+    // Readable first: English originals and romanized text, then an English translation, then the
+    // original script (Japanese etc. shows as boxes on devices without the font), then other languages.
+    rank: l.translationType === 'Romanized' ? 0
+      : l.translationType === 'Original' ? (!l.cultureCodes?.length || l.cultureCodes.includes('en') ? 0 : 2)
+      : l.cultureCodes?.includes('en') ? 1 : 3,
   }));
 }
 
