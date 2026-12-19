@@ -19,10 +19,11 @@ async function lyrics(ctx) {
   lastUse.set(ctx.msg.author.id, Date.now());
 
   ctx.msg.channel.sendTyping().catch(() => {});
-  let songs;
+  let songs, via;
   try {
-    songs = await searchLyrics(query.slice(0, 200));
-  } catch {
+    ({ songs, via } = await searchLyrics(query.slice(0, 300)));
+  } catch (e) {
+    if (e.friendly) return reply(ctx.msg, 'bad', e.message);
     return reply(ctx.msg, 'bad', 'The lyrics site isn\'t answering right now, try again in a bit.');
   }
   if (!songs.length) return reply(ctx.msg, 'warn', `No lyrics found for **${cut(query, 100)}**. Try \`${ctx.prefix} lyrics <song> - <artist>\`.`);
@@ -45,7 +46,8 @@ async function lyrics(ctx) {
       .setAuthor({ name: cut(s.artist, 250) })
       .setTitle(cut(s.track, 250))
       .setDescription(pages[page])
-      .setFooter({ text: [meta, 'Lyrics from LRCLIB', pages.length > 1 ? `Page ${page + 1}/${pages.length}` : null].filter(Boolean).join(' · ') });
+      .setURL(s.url ?? null)
+      .setFooter({ text: [via && song === 0 ? `from your link: ${cut(via, 60)}` : null, meta, `Lyrics from ${s.source}`, pages.length > 1 ? `Page ${page + 1}/${pages.length}` : null].filter(Boolean).join(' · ') });
   };
   const rows = (disabled = false) => {
     const out = [];
@@ -88,5 +90,5 @@ async function lyrics(ctx) {
 }
 
 export default [
-  { name: 'lyrics', aliases: ['ly', 'lyric'], perm: null, usage: 'lyrics <song> [- artist]', desc: 'Lyrics for a song, with a menu to pick a different match', run: lyrics },
+  { name: 'lyrics', aliases: ['ly', 'lyric'], perm: null, usage: 'lyrics <song> [- artist | YouTube/Spotify link]', desc: 'Lyrics for a song or a YouTube/Spotify link (LRCLIB + VocaDB), with a menu to pick a different match', run: lyrics },
 ];
