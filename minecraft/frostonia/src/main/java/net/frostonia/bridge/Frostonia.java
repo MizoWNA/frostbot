@@ -103,6 +103,10 @@ public final class Frostonia extends JavaPlugin implements Listener {
         worldMap = new WorldMap(this, bridge);
         getServer().getPluginManager().registerEvents(worldMap, this);
         getCommand("frostmap").setExecutor(worldMap);
+        EndGate endGate = new EndGate(this);
+        getServer().getPluginManager().registerEvents(endGate, this);
+        getCommand("theend").setExecutor(endGate);
+        getCommand("theend").setTabCompleter(endGate);
         getServer().getPluginManager().registerEvents(grief, this);
         Bukkit.getScheduler().runTaskTimer(this, this::publishOnline, 20L, 15 * 20L);
     }

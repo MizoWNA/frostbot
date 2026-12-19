@@ -43,12 +43,22 @@ commands:
     description: Show or change the /home cooldown, or reset a player's
     usage: /homecooldown [time|off|reset <player>]
     permission: frostonia.home.admin
+  theend:
+    description: Open or close The End
+    usage: /theend [open|close|status]
+    permission: frostonia.end.admin
   frostmap:
     description: Draw the terrain map the bot uses for raids and homes (takes a few minutes)
     usage: /frostmap [pixels]
     permission: frostonia.map.admin
 
 permissions:
+  frostonia.end.admin:
+    description: Open and close The End
+    default: op
+  frostonia.end.bypass:
+    description: Enter The End while it is closed
+    default: op
   frostonia.map.admin:
     description: Make the world map
     default: op
