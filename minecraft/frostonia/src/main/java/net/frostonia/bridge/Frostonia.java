@@ -295,6 +295,9 @@ public final class Frostonia extends JavaPlugin implements Listener {
         if (command.startsWith("/")) command = command.substring(1);
         if (command.isBlank()) return new Bridge.ConsoleResult(false, "No command given.");
         String run = command;
+        // Reloading ourselves mid-command would leave this thread waiting on its own reload (a
+        // 5 second server stall), so answer first and reload a moment later.
+        boolean selfReload = run.equalsIgnoreCase("plugman reload " + getName());
         CompletableFuture<Bridge.ConsoleResult> future = new CompletableFuture<>();
         Bukkit.getScheduler().runTask(this, () -> {
             OfflinePlayer who;
@@ -311,6 +314,12 @@ public final class Frostonia extends JavaPlugin implements Listener {
                 return;
             }
             getLogger().info(req.mcName() + " ran '/" + run + "' from Discord");
+            if (selfReload) {
+                Bukkit.getScheduler().runTaskLater(this,
+                    () -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), run), 40L);
+                future.complete(new Bridge.ConsoleResult(true, "Reloading " + getName() + " in 2 seconds."));
+                return;
+            }
             StringBuilder out = new StringBuilder();
             CommandSender sender = Bukkit.getServer().createCommandSender(component ->
                 out.append(LegacyComponentSerializer.legacySection().serialize(component)).append('\n'));

@@ -10,6 +10,7 @@
     "migrate": "node scripts/migrate.js",
     "deploy:dump": "sh scripts/deploy-dump.sh",
     "mirror:sync": "node scripts/mirror-sync.js",
+    "mc:deploy": "node scripts/mc-deploy.js",
     "ship": "sh scripts/ship.sh"
   },
   "author": "",
