@@ -1,6 +1,8 @@
 // TeX → PNG for the math commands: MathJax typesets to SVG, @napi-rs/canvas rasterises it onto a
 // dark Discord-coloured panel. MathJax is loaded on first use (it's big and most boots never need it).
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { font } from './quotecard.js';
+import { drawChem } from './chemfig.js';
 
 export const THEME = {
   bg: '#2b2d31',
@@ -62,14 +64,78 @@ async function mathjax() {
   return mj;
 }
 
+// MathJax can't typeset Arabic, Japanese, Chinese or Korean (boxes, or letters pulled apart and in
+// the wrong order). Each run of them becomes a marked box, which is then filled with the text as the
+// canvas draws it.
+const SCRIPT = String.raw`\u0600-\u06FF\u0750-\u077F\u3000-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF`;
+const RUNS = new RegExp(`[${SCRIPT}](?:[${SCRIPT} ]*[${SCRIPT}])?`, 'g');
+const PX = 100;
+const UNITS = 884 / PX; // canvas pixels → MathJax units, at MathJax's own text size
+
+const CHEM = /\\chemfig\s*(?:\[[^\]]*\])?\s*\{/g;
+
+/** A box of w×h canvas pixels in the formula, `depth` units below the baseline, to be filled with `canvas`. */
+function box(boxes, canvas, depth) {
+  boxes.push(canvas);
+  const id = boxes.length.toString(16).padStart(4, '0');
+  const em = (units) => (units / 1000).toFixed(3);
+  return `{\\color{#01${id}}{\\rule[${em(-depth)}em]{${em(canvas.width * UNITS)}em}{${em(canvas.height * UNITS)}em}}}`;
+}
+
+/** `\chemfig{…}` → drawn molecules, centred on the line. */
+async function markMolecules(tex, boxes, color) {
+  const labelImage = async (t) => {
+    const l = await texImage(`\\mathrm{${t}}`, { color, exPx: 20 });
+    return { img: l.img, w: l.w, h: l.h };
+  };
+  let out = '';
+  let last = 0;
+  for (const m of tex.matchAll(CHEM)) {
+    if (m.index < last) continue;
+    let d = 1;
+    let j = m.index + m[0].length;
+    for (; j < tex.length && d; j++) d += tex[j] === '{' ? 1 : tex[j] === '}' ? -1 : 0;
+    if (d) throw new Error('Unbalanced { } in `\\chemfig`.');
+    const canvas = await drawChem(tex.slice(m.index + m[0].length, j - 1), color, labelImage);
+    out += tex.slice(last, m.index) + box(boxes, canvas, (canvas.height * UNITS) / 2 - 250);
+    last = j;
+  }
+  return out + tex.slice(last);
+}
+
+function markRuns(tex, boxes, color) {
+  return tex.replace(RUNS, (text) => {
+    const measure = createCanvas(10, 10).getContext('2d');
+    measure.font = font(500, PX);
+    const c = createCanvas(Math.ceil(measure.measureText(text).width), PX * 1.3);
+    const ctx = c.getContext('2d');
+    ctx.font = font(500, PX);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 0, PX * 0.9);
+    return box(boxes, c, PX * 0.4 * UNITS);
+  });
+}
+
+function fillBoxes(svg, boxes) {
+  return svg.replace(/<rect fill="#01([0-9a-f]{4})"[^>]*><\/rect>/g, (all, id) => {
+    const c = boxes[parseInt(id, 16) - 1];
+    if (!c) return all;
+    const [w, h] = [c.width * UNITS, c.height * UNITS];
+    return `<image transform="scale(1,-1)" x="0" y="${-h}" width="${w}" height="${h}" href="data:image/png;base64,${c.toBuffer('image/png').toString('base64')}"/>`;
+  });
+}
+
 /** TeX → standalone SVG string (white-ish ink), plus its size in px at `px` per ex. */
 async function texToSvg(tex, { display = true, color = THEME.text, exPx = 9, format = 'tex' } = {}) {
   const { adaptor, reset, docFor } = await mathjax();
   const doc = await docFor(format);
+  const boxes = [];
+  // Molecules first: their labels are typeset by this same MathJax, which resets its macros.
+  const source = format === 'tex' ? markRuns(await markMolecules(tex, boxes, color), boxes, color) : tex;
   reset();
   let node;
   try {
-    node = doc.convert(tex, { display, em: exPx * 2, ex: exPx, containerWidth: 2000 });
+    node = doc.convert(source, { display, em: exPx * 2, ex: exPx, containerWidth: 2000 });
   } finally {
     reset();
   }
@@ -87,7 +153,7 @@ async function texToSvg(tex, { display = true, color = THEME.text, exPx = 9, for
     .replace(/style="[^"]*"/, '')
     .replace(/currentColor/g, color);
   if (!/xmlns="http:\/\/www.w3.org\/2000\/svg"/.test(svg)) svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
-  return { svg, w, h };
+  return { svg: fillBoxes(svg, boxes), w, h };
 }
 
 /**

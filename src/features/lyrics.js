@@ -59,6 +59,7 @@ async function searchLrclib(query, limit = 10) {
 
 const VOCADB = 'https://vocadb.net/api';
 const VOCA_FIELDS = 'Lyrics,Artists';
+const CJK = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
 
 async function vocaGet(path) {
   const res = await fetch(`${VOCADB}${path}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
@@ -98,7 +99,10 @@ async function searchVocaDb(query, { ytId } = {}) {
     if (one?.id) songs = [one];
   }
   if (!songs.length) {
-    const r = await vocaGet(`/songs?query=${encodeURIComponent(query)}&fields=${VOCA_FIELDS}&lang=English&maxResults=6&sort=RatingScore&nameMatchMode=Auto`);
+    // A Japanese or Chinese query gets original titles (so you can see the match) and more of them,
+    // since part of a title can fit many songs.
+    const cjk = CJK.test(query);
+    const r = await vocaGet(`/songs?query=${encodeURIComponent(query)}&fields=${VOCA_FIELDS}&lang=${cjk ? 'Default' : 'English'}&maxResults=${cjk ? 12 : 6}&sort=RatingScore&nameMatchMode=Auto`);
     songs = r.items ?? [];
   }
   return songs.flatMap((song) => vocaEntries(song).sort((a, b) => a.rank - b.rank));
@@ -159,6 +163,13 @@ export async function searchLyrics(input, limit = 10) {
     searchLrclib(query, limit).catch(() => []),
     searchVocaDb(link?.ytId ? link.label : query, { ytId: link?.ytId }).catch(() => []),
   ]);
+  // Japanese and Chinese have no spaces, so LRCLIB only finds whole titles; VocaDB matches parts of
+  // them. Its songs go first then, one version of each before the other versions.
+  if (CJK.test(query) && voca.length) {
+    const first = voca.filter((v, i) => voca.findIndex((o) => o.songId === v.songId) === i);
+    const songs = [...first, ...lrc.slice(0, limit - Math.min(first.length, limit)), ...voca.filter((v) => !first.includes(v))];
+    return { songs: songs.slice(0, limit), via: link?.label ?? null };
+  }
   // VocaDB first when the video is a known VocaDB song or the name matches its title exactly.
   const top = voca[0];
   const exact = top && (link?.ytId || norm(top.track.replace(/ \(.*\)$| \[.*\]$/, '')) === norm(query.replace(/\s+[-–—]\s+.*$/, '')));

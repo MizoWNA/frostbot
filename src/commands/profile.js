@@ -92,32 +92,49 @@ async function card(ctx) {
 // ---------------------------------------------------------------- pictures to edit
 
 const imageOf = (m) => m.attachments.find((a) => a.contentType?.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(a.name ?? ''))?.url
-  ?? m.embeds.map((e) => e.image?.url ?? e.thumbnail?.url).find(Boolean)
+  ?? m.embeds.map((e) => (e.data?.type === 'gifv' ? e.url : e.image?.url ?? e.thumbnail?.url)).find(Boolean)
   ?? m.stickers.find((s) => s.format !== 3)?.url;
 
+/** A Klipy or Tenor page → the gif on it (their embeds only carry a still and a video). */
+async function direct(url) {
+  if (!/^https:\/\/(www\.)?(klipy\.com|tenor\.com)\//i.test(url)) return url;
+  const html = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0)' }, signal: AbortSignal.timeout(8000) })
+    .then((r) => (r.ok ? r.text() : '')).catch(() => '');
+  return html.match(/<meta[^>]+content="(https:[^"]+\.gif(\?[^"]*)?)"/i)?.[1].replace(/&amp;/g, '&') ?? url;
+}
+
+const avatarOf = (who) => {
+  const animated = who.displayAvatarURL({ size: 512 }).includes('/a_');
+  return who.displayAvatarURL({ size: animated ? 512 : 1024, extension: animated ? 'gif' : 'png', forceStatic: !animated });
+};
+
 /**
- * The picture to work on: attached, in the message replied to, a link, someone's avatar
+ * The picture to work on: attached, a link, in the message replied to, someone's avatar
  * (mention), or the last picture in the channel. Removes what it used from `args`.
  */
 async function findImage(ctx, args) {
+  if (ctx.msg.attachments.size) {
+    const own = imageOf(ctx.msg);
+    if (own) return own;
+  }
+  const link = args.findIndex((a) => /^<?https?:\/\/\S+$/i.test(a));
+  if (link >= 0) return direct(args.splice(link, 1)[0].replace(/^<|>$/g, ''));
   const own = imageOf(ctx.msg);
-  if (own) return own;
+  if (own) return direct(own);
   if (ctx.msg.reference?.messageId) {
     const ref = await ctx.msg.fetchReference().catch(() => null);
-    const u = ref && imageOf(ref);
-    if (u) return u;
+    const u = ref && (imageOf(ref) ?? ref.content.match(/https:\/\/(www\.)?(klipy|tenor)\.com\/\S+/i)?.[0]);
+    if (u) return direct(u);
   }
-  const link = args.findIndex((a) => /^https?:\/\/\S+$/i.test(a));
-  if (link >= 0) return args.splice(link, 1)[0].replace(/^<|>$/g, '');
   const mention = args.findIndex((a) => /^<@!?\d+>$/.test(a));
   if (mention >= 0) {
     const t = await who(ctx, args.splice(mention, 1)[0]);
-    if (t) return (t.member ?? t.user).displayAvatarURL({ size: 1024, extension: 'png' });
+    if (t) return avatarOf(t.member ?? t.user);
   }
   const recent = await ctx.msg.channel.messages.fetch({ limit: 20, before: ctx.msg.id }).catch(() => null);
   for (const m of recent?.values() ?? []) {
     const u = imageOf(m);
-    if (u) return u;
+    if (u) return direct(u);
   }
   return null;
 }
@@ -131,8 +148,8 @@ async function caption(ctx) {
   if (!text) return reply(ctx.msg, 'warn', `What should it say? \`${ctx.prefix} caption <text>\` with a picture attached, or reply to one.`);
   if (!url) return reply(ctx.msg, 'warn', 'Attach a picture, reply to one, or mention someone to use their avatar.');
   ctx.msg.channel.sendTyping().catch(() => {});
-  const png = await renderCaption(url, text.slice(0, 300));
-  return ctx.msg.reply({ files: [new AttachmentBuilder(png, { name: 'caption.png' })], allowedMentions: { repliedUser: false } });
+  const { data, ext } = await renderCaption(url, text.slice(0, 300));
+  return ctx.msg.reply({ files: [new AttachmentBuilder(data, { name: `caption.${ext}` })], allowedMentions: { repliedUser: false } });
 }
 
 async function bubble(ctx) {
@@ -142,8 +159,8 @@ async function bubble(ctx) {
   const url = await findImage(ctx, [...ctx.args]);
   if (!url) return reply(ctx.msg, 'warn', 'Attach a picture, reply to one, or mention someone to use their avatar.');
   ctx.msg.channel.sendTyping().catch(() => {});
-  const png = await renderBubble(url, { cut: !args.includes('white'), flip: args.includes('flip') || args.includes('right') });
-  return ctx.msg.reply({ files: [new AttachmentBuilder(png, { name: 'bubble.png' })], allowedMentions: { repliedUser: false } });
+  const { data, ext } = await renderBubble(url, { cut: !args.includes('white'), flip: args.includes('flip') || args.includes('right') });
+  return ctx.msg.reply({ files: [new AttachmentBuilder(data, { name: `bubble.${ext}` })], allowedMentions: { repliedUser: false } });
 }
 
 export default [

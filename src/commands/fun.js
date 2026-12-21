@@ -4,11 +4,11 @@ import { reply, resolveMember, parseDuration, fmtDuration } from '../util.js';
 import { lock, unlock, getLock, listLocks } from '../features/speechlock.js';
 import { asiafy, MAX_LEVEL } from '../features/asiafy.js';
 import { getSetting, setSetting } from '../settings.js';
+import { isMod } from '../perms.js';
 
 /** The server's default level (`asialock default <n>`), else 2 = how asia actually types. */
 const defaultLevel = (guildId) => Number(getSetting(guildId, 'asialock_level')) || 2;
 
-/** Mods can lock people below them (or themselves); nobody can lock the owner or a bot. */
 // Anyone can be asialocked (owner and higher roles included); only bots are off limits.
 function lockError(ctx, target) {
   if (target.user.bot) return 'Bots already type perfectly.';
@@ -80,16 +80,47 @@ async function run(ctx) {
 async function remove(ctx, arg) {
   const target = await resolveMember(ctx.guild, arg);
   if (!target) return reply(ctx.msg, 'bad', `Usage: \`${ctx.prefix} unasialock @user\``);
-  const err = lockError(ctx, target);
-  if (err && target.id !== ctx.member.id) return reply(ctx.msg, 'bad', err);
-  if (target.id === ctx.member.id && ctx.member.id !== ctx.guild.ownerId && getLock(ctx.guild.id, target.id)?.locked_by !== ctx.member.id) {
-    return reply(ctx.msg, 'bad', 'Nice try. Someone else has to unlock you.');
+  // Anyone can always free themselves, whoever locked them.
+  if (target.id !== ctx.member.id) {
+    if (!isMod(ctx.member)) return reply(ctx.msg, 'bad', `You can only unlock yourself: \`${ctx.prefix} unasialock\``);
+    const err = lockError(ctx, target);
+    if (err) return reply(ctx.msg, 'bad', err);
   }
   const was = await unlock(ctx.guild.id, target.id);
   return reply(ctx.msg, was ? 'ok' : 'warn', was ? `${target} can type normally again.` : `${target} wasn't asialocked.`);
 }
 
+/** `is this <anything>`: a coin flip. */
+function isThis(ctx) {
+  const [first, ...rest] = ctx.args;
+  const thing = rest.join(' ').replace(/\?+$/, '').slice(0, 500);
+  if (first?.toLowerCase() !== 'this' || !thing) return reply(ctx.msg, 'warn', `\`${ctx.prefix} is this <anything>\``);
+  const content = Math.random() < 0.5 ? `yes, this is ${thing}` : `no, this isn't ${thing}`;
+  return ctx.msg.reply({ content, allowedMentions: { parse: [], repliedUser: false } });
+}
+
+const PINGS_PER_DAY = 3;
+const PING_GAP = 3_600_000;
+
+/** Pings the deadchat role. Anyone can, a few times a day each. */
+async function deadchat(ctx) {
+  const role = ctx.guild.roles.cache.find((r) => /^dead[\s_-]?chat$/i.test(r.name));
+  if (!role) return reply(ctx.msg, 'bad', "There's no **deadchat** role here.");
+  if (!role.mentionable && !ctx.msg.channel.permissionsFor(ctx.guild.members.me).has('MentionEveryone')) {
+    return reply(ctx.msg, 'bad', `I can't ping ${role.name} here: make it mentionable, or give me "Mention all roles".`);
+  }
+  const key = `deadchat_${ctx.member.id}`;
+  const now = Date.now();
+  const recent = JSON.parse(getSetting(ctx.guild.id, key) ?? '[]').filter((t) => now - t < 86_400_000);
+  const next = Math.max(recent.length ? recent.at(-1) + PING_GAP : 0, recent.length >= PINGS_PER_DAY ? recent.at(-PINGS_PER_DAY) + 86_400_000 : 0);
+  if (next > now) return reply(ctx.msg, 'warn', `You can ping again <t:${Math.ceil(next / 1000)}:R> (${PINGS_PER_DAY} a day, at least an hour apart).`);
+  await setSetting(ctx.guild.id, key, JSON.stringify([...recent, now].slice(-PINGS_PER_DAY)));
+  return ctx.msg.channel.send({ content: `${role} ${ctx.member} says chat is dead`, allowedMentions: { roles: [role.id], users: [] } });
+}
+
 export default [
+  { name: 'is', perm: null, usage: 'is this <anything>', desc: 'Is it, though? A very scientific yes or no', run: isThis },
+  { name: 'deadchat', perm: null, usage: 'deadchat', desc: 'Ping @deadchat (3 a day each, an hour apart)', run: deadchat },
   {
     name: 'asialock',
     aliases: ['alock', 'asia'],
@@ -101,9 +132,9 @@ export default [
   {
     name: 'unasialock',
     aliases: ['unalock'],
-    perm: 'mod',
-    usage: 'unasialock @user',
-    desc: 'Undo an asialock',
-    run: (ctx) => remove(ctx, ctx.args[0]),
+    perm: null,
+    usage: 'unasialock [@user]',
+    desc: 'Undo an asialock (anyone can undo their own; mods can undo others)',
+    run: (ctx) => remove(ctx, ctx.args[0] ?? ctx.member.id),
   },
 ];

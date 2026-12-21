@@ -1,5 +1,5 @@
 import { PermissionFlagsBits as P } from 'discord.js';
-import { embed, reply, modlog, resolveMember, resolveUser, resolveChannel, truncate, parseIntStrict } from '../util.js';
+import { embed, reply, sanctionlog, resolveMember, resolveUser, resolveChannel, truncate, parseIntStrict } from '../util.js';
 import { getNum } from '../settings.js';
 import { addWarning, listWarnings, getWarning, removeWarning, clearWarnings, refreshBoard, setupBoard, addProof, proofLinks, storeProof } from '../features/warnings.js';
 import { downloadAttachments, uploadLimit } from '../features/mirror.js';
@@ -39,7 +39,7 @@ export default [
       const text = `⚠️ Warned ${m} (#${id}). They now have **${count}** warning(s).${count >= flag ? `\n🚨 **At the limit (${flag}), they need action.**` : ''}${proof.note ? `\n${proof.note}` : ''}`;
       const sent = await ctx.msg.reply({ embeds: [embed(count >= flag ? 'bad' : 'warn', text)], files: proof.files, allowedMentions: { repliedUser: false } });
       await refreshBoard(ctx.guild).catch((e) => console.error('[warnboard]', e.message));
-      const logged = await modlog(
+      const logged = await sanctionlog(
         ctx.guild,
         embed(count >= flag ? 'bad' : 'warn', [`**User:** ${m} \`${m.user.tag}\``, `**Reason:** ${reason}`, `**Total:** ${count}`, `**Mod:** ${ctx.member}`, proof.files.length && `**Proof:** ${proof.files.length} file(s) attached`].filter(Boolean).join('\n'), count === flag ? '🚨 Warning limit reached, action needed' : `Warning #${id}`),
         proof.files,
@@ -75,7 +75,7 @@ export default [
       const proof = await proofFiles(ctx);
       if (!proof.files.length) return reply(ctx.msg, 'bad', proof.note || "Couldn't keep those files.");
       const sent = await ctx.msg.reply({ embeds: [embed('ok', `📎 Proof added to warning #${id} on <@${w.user_id}>.\n${proof.note}`)], files: proof.files, allowedMentions: { repliedUser: false } });
-      const logged = await modlog(ctx.guild, embed('info', `📎 ${ctx.member} added proof to warning #${id} on <@${w.user_id}>.`), proof.files);
+      const logged = await sanctionlog(ctx.guild, embed('info', `📎 ${ctx.member} added proof to warning #${id} on <@${w.user_id}>.`), proof.files);
       await keepProof(ctx, id, proof.files, [logged?.url, sent.url]);
     },
   },
@@ -92,7 +92,7 @@ export default [
       await removeWarning(ctx.guild.id, id);
       await reply(ctx.msg, 'ok', `Removed warning #${id} from <@${w.user_id}>.`);
       await refreshBoard(ctx.guild).catch(() => {});
-      await modlog(ctx.guild, embed('ok', `Warning #${id} on <@${w.user_id}> removed by ${ctx.member}.`));
+      await sanctionlog(ctx.guild, embed('ok', `Warning #${id} on <@${w.user_id}> removed by ${ctx.member}.`));
     },
   },
   {
@@ -106,7 +106,7 @@ export default [
       const n = await clearWarnings(ctx.guild.id, user.id);
       await reply(ctx.msg, 'ok', `Cleared **${n}** warning(s) from ${user}.`);
       await refreshBoard(ctx.guild).catch(() => {});
-      await modlog(ctx.guild, embed('ok', `${ctx.member} cleared ${n} warning(s) from ${user}.`));
+      await sanctionlog(ctx.guild, embed('ok', `${ctx.member} cleared ${n} warning(s) from ${user}.`));
     },
   },
   {

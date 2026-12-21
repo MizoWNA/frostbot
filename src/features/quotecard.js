@@ -9,7 +9,9 @@ for (const f of ['Figtree-Medium', 'Figtree-SemiBold', 'Figtree-Bold', 'Figtree-
 for (const f of ['NotoSans-Regular', 'NotoSansSymbols-Regular', 'NotoSansSymbols2-Regular', 'NotoSansMath-Regular']) {
   GlobalFonts.registerFromPath(`${FONT_DIR}${f}.ttf`);
 }
-export const FAMILY = 'Figtree, "Noto Sans", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Math"';
+// Arabic and Japanese (the CJK one covers most Chinese too).
+for (const f of ['NotoSansArabic-Regular.ttf', 'NotoSansArabic-Bold.ttf', 'NotoSansJP-Regular.otf']) GlobalFonts.registerFromPath(`${FONT_DIR}${f}`);
+export const FAMILY = 'Figtree, "Noto Sans", "Noto Sans Arabic", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Math", "Noto Sans JP"';
 export const font = (weight, size, style = '') => `${style} ${weight} ${size}px ${FAMILY}`.trim();
 
 const W = 1200;

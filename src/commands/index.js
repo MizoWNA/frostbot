@@ -1,7 +1,7 @@
 // Prefix command router: "frst <command> [args]".
 import { PermissionsBitField } from 'discord.js';
 import { PREFIX, MAIN_GUILD_ID, MIRROR_GUILD_ID } from '../config.js';
-import { embed, reply } from '../util.js';
+import { embed, reply, modlog, truncate } from '../util.js';
 import { isTrusted } from '../features/antinuke.js';
 import { modRoleOf } from '../features/mirror.js';
 import { isMod, isAdmin, adminRoleOf } from '../perms.js';
@@ -18,11 +18,13 @@ import mathCmds from './math.js';
 import fun from './fun.js';
 import profileCmds from './profile.js';
 import music from './music.js';
+import records from './records.js';
 import { sendPaged, helpPages, commandCard, guidePages } from './helpui.js';
 
 const GROUPS = [
   ['🔨 Moderation', moderation],
   ['⚠️ Warnings', warnings],
+  ['📝 Records', records],
   ['📄 Info', info],
   ['⛏️ Minecraft', [...matchbox, ...grief]],
   ['❄️ Frost leaderboard', frost],
@@ -119,6 +121,10 @@ export async function handleCommand(msg) {
 
   const ctx = { msg, args, guild, member, client: msg.client, prefix: PREFIX, usage: `${PREFIX} ${cmd.usage}` };
   if (!canUse(ctx, cmd)) return reply(msg, 'bad', `You need ${permLabel(cmd.perm, ctx.guild)} to use \`${name}\`.`);
+
+  // Every command leaves a line in the mod log.
+  const said = msg.content.replace(/\s+/g, ' ').replace(/`/g, "'");
+  modlog(guild, embed('info', `${member} in ${msg.channel}: \`${truncate(said, 300)}\`${msg.attachments.size ? ` 📎 ${msg.attachments.size}` : ''}`)).catch(() => {});
 
   try {
     await cmd.run(ctx);

@@ -102,6 +102,13 @@ export async function modlog(guild, e, files = []) {
   return ch.send({ embeds: [e], files, allowedMentions: { parse: [] } }).catch(() => null);
 }
 
+/** Warns, bans and the like: their own channel (`set sanctionlog`), else the mod log. */
+export async function sanctionlog(guild, e, files = []) {
+  const ch = guild.channels.cache.get(getSetting(guild.id, 'sanctionlog'));
+  if (!ch?.isTextBased()) return modlog(guild, e, files);
+  return ch.send({ embeds: [e], files, allowedMentions: { parse: [] } }).catch(() => null);
+}
+
 export { permNames } from '../supabase/functions/_shared/dumpCore.js';
 
 export const truncate = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s ?? '');

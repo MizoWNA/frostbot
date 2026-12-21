@@ -191,12 +191,18 @@ importers:
       discord.js:
         specifier: ^14.28.1
         version: 14.28.1
+      gifenc:
+        specifier: ^1.0.3
+        version: 1.0.3
       mathjax-full:
         specifier: ^3.2.2
         version: 3.2.2
       mathjs:
         specifier: ^15.3.0
         version: 15.3.0
+      omggif:
+        specifier: ^1.0.10
+        version: 1.0.10
       postgres:
         specifier: ^4.1.1
         version: 4.1.1
@@ -368,6 +374,9 @@ packages:
     resolution: {integrity: sha512-Ah6t/7YCYjrPUFUFsOsRLMXAdnYM+aQwmojD2Ayb/Ezr82SwES0vuyQ8qZ3QO8n9j7W14VJuVZZet8U3bhSdQQ==}
     engines: {node: '>= 12'}
 
+  gifenc@1.0.3:
+    resolution: {integrity: sha512-xdr6AdrfGBcfzncONUOlXMBuc5wJDtOueE3c5rdG0oNgtINLD+f2iFZltrBRZYzACRbKr+mSVU/x98zv2u3jmw==}
+
   javascript-natural-sort@0.7.1:
     resolution: {integrity: sha512-nO6jcEfZWQXDhOiBtG2KvKyEptz7RVbpGP4vTD2hLBdmNQSsCiicO2Ioinv6UI4y9ukqnBpy+XZ9H6uLNgJTlw==}
 
@@ -394,6 +403,9 @@ packages:
 
   mj-context-menu@0.6.1:
     resolution: {integrity: sha512-7NO5s6n10TIV96d4g2uDpG7ZDpIhMh0QNfGdJw/W47JswFcosz457wqz/b5sAKvl12sxINGFCn80NZHKwxQEXA==}
+
+  omggif@1.0.10:
+    resolution: {integrity: sha512-LMJTtvgc/nugXj0Vcrrs68Mn2D1r0zf630VNtqtpI1FEO7e+O9FP4gqs9AcnBaSEeoHIPm28u6qgPR0oyEpGSw==}
 
   postgres@4.1.1:
     resolution: {integrity: sha512-1kJDojqNZC+iTHHXh6eif0J98LUtyLAePe/qkW1GK35eh2JixlsAiIKq3FGI+xqI+SUGTNodzf7TScVeIIyUug==}
@@ -597,6 +609,8 @@ snapshots:
 
   fraction.js@5.2.1: {}
 
+  gifenc@1.0.3: {}
+
   javascript-natural-sort@0.7.1: {}
 
   lodash.snakecase@4.1.1: {}
@@ -627,6 +641,8 @@ snapshots:
   mhchemparser@4.2.1: {}
 
   mj-context-menu@0.6.1: {}
+
+  omggif@1.0.10: {}
 
   postgres@4.1.1: {}
 

@@ -413,3 +413,29 @@ create table if not exists frostbot.lb_hidden (
   hidden_by  text,
   created_at timestamptz not null default now()
 );
+
+-- `frst sanction`: actions done outside the bot, written down with their proof. The pictures stay on
+-- the bot's Discord message (`link`), not here.
+create table if not exists frostbot.sanctions (
+  id         bigserial primary key,
+  guild_id   text not null,
+  user_id    text,                -- null when only a username is known
+  user_tag   text not null,
+  action     text not null,
+  reason     text not null,
+  mod_id     text not null,
+  link       text,
+  created_at timestamptz not null default now()
+);
+
+-- `frst partner`: screenshots partners send of them posting us, for looking up later.
+create table if not exists frostbot.partner_proofs (
+  id         bigserial primary key,
+  guild_id   text not null,
+  sender_id  text not null,
+  sender_tag text,
+  server     text not null,
+  mod_id     text not null,
+  link       text,
+  created_at timestamptz not null default now()
+);

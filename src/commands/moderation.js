@@ -1,6 +1,6 @@
 import { PermissionFlagsBits as P, ChannelType } from 'discord.js';
 import { isAdmin } from '../perms.js';
-import { embed, reply, modlog, parseDuration, fmtDuration, resolveMember, resolveUser, resolveChannel, resolveRole, hierarchyError, parseIntStrict } from '../util.js';
+import { embed, reply, modlog, sanctionlog, parseDuration, fmtDuration, resolveMember, resolveUser, resolveChannel, resolveRole, hierarchyError, parseIntStrict } from '../util.js';
 import { getSetting, setSetting } from '../settings.js';
 import { proofFiles } from './warnings.js';
 
@@ -39,12 +39,15 @@ async function target(ctx, usage, { allowSelf = false } = {}) {
   return m;
 }
 
-const log = (ctx, color, title, lines, files = []) =>
-  modlog(
+const log = (ctx, color, title, lines, files = [], send = modlog) =>
+  send(
     ctx.guild,
     embed(color, [...lines, files.length && `**Proof:** ${files.length} file(s) attached`, `**Mod:** ${ctx.member} (\`${ctx.member.id}\`)`, `**Where:** ${ctx.msg.channel}`].filter(Boolean).join('\n'), title),
     files,
   );
+
+/** Kicks, bans and timeouts go to the sanction log. */
+const logSanction = (ctx, color, title, lines, files) => log(ctx, color, title, lines, files, sanctionlog);
 
 /** Reply to the command with the proof pictures re-uploaded underneath (kick/ban/timeout). */
 const replyProof = (ctx, color, text, proof) =>
@@ -66,7 +69,7 @@ export default [
       await dm(m, `You were kicked from **${ctx.guild.name}**: ${reason}`);
       await m.kick(`${ctx.member.user.tag}: ${reason}`);
       await replyProof(ctx, 'ok', `👢 Kicked **${m.user.tag}**. ${reason}`, proof);
-      await log(ctx, 'warn', 'Member kicked', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**Reason:** ${reason}`], proof.files);
+      await logSanction(ctx, 'warn', 'Member kicked', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**Reason:** ${reason}`], proof.files);
     },
   },
   {
@@ -94,7 +97,7 @@ export default [
       if (member) await dm(user, `You were banned from **${ctx.guild.name}**: ${reason}`);
       await ctx.guild.bans.create(user.id, { reason: `${ctx.member.user.tag}: ${reason}`, deleteMessageSeconds: deleteSecs });
       await replyProof(ctx, 'ok', `🔨 Banned **${user.tag}**. ${reason}${deleteSecs ? ` (deleted ${fmtDuration(deleteSecs * 1000)} of messages)` : ''}`, proof);
-      await log(ctx, 'bad', 'Member banned', [`**User:** ${user.tag} (\`${user.id}\`)`, `**Reason:** ${reason}`], proof.files);
+      await logSanction(ctx, 'bad', 'Member banned', [`**User:** ${user.tag} (\`${user.id}\`)`, `**Reason:** ${reason}`], proof.files);
     },
   },
   {
@@ -110,7 +113,7 @@ export default [
       if (!ban) return reply(ctx.msg, 'bad', "That user isn't banned.");
       await ctx.guild.bans.remove(id, `${ctx.member.user.tag}: ${reason}`);
       await reply(ctx.msg, 'ok', `✅ Unbanned **${ban.user.tag}**.`);
-      await log(ctx, 'ok', 'Member unbanned', [`**User:** ${ban.user.tag} (\`${id}\`)`, `**Reason:** ${reason}`]);
+      await logSanction(ctx, 'ok', 'Member unbanned', [`**User:** ${ban.user.tag} (\`${id}\`)`, `**Reason:** ${reason}`]);
     },
   },
   {
@@ -130,7 +133,7 @@ export default [
       await m.timeout(ms, `${ctx.member.user.tag}: ${reason}`);
       await dm(m, `You were timed out in **${ctx.guild.name}** for ${fmtDuration(ms)}: ${reason}`);
       await replyProof(ctx, 'ok', `🔇 Timed out **${m.user.tag}** for **${fmtDuration(ms)}**. ${reason}`, proof);
-      await log(ctx, 'warn', 'Member timed out', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**For:** ${fmtDuration(ms)}`, `**Reason:** ${reason}`], proof.files);
+      await logSanction(ctx, 'warn', 'Member timed out', [`**User:** ${m.user.tag} (\`${m.id}\`)`, `**For:** ${fmtDuration(ms)}`, `**Reason:** ${reason}`], proof.files);
     },
   },
   {
@@ -145,7 +148,7 @@ export default [
       if (!m.isCommunicationDisabled()) return reply(ctx.msg, 'warn', `${m} isn't timed out.`);
       await m.timeout(null, `${ctx.member.user.tag}: timeout removed`);
       await reply(ctx.msg, 'ok', `🔊 Removed timeout from **${m.user.tag}**.`);
-      await log(ctx, 'ok', 'Timeout removed', [`**User:** ${m.user.tag} (\`${m.id}\`)`]);
+      await logSanction(ctx, 'ok', 'Timeout removed', [`**User:** ${m.user.tag} (\`${m.id}\`)`]);
     },
   },
   {

@@ -12,6 +12,7 @@ export const MIRROR_GUILD_ID = process.env.MIRROR_GUILD_ID;
  */
 export const DEFAULTS = {
   modlog: null,               // channel id for mod/anti-nuke logs
+  sanctionlog: null,          // channel for warns, bans and other sanctions (unset = modlog)
   warnboard_channel: null,
   warnboard_message: null,
   warn_flag: '3',             // members with this many warnings (or more) get flagged
@@ -34,7 +35,8 @@ export const DEFAULTS = {
 };
 
 export const SETTING_HELP = {
-  modlog: 'log channel (#channel / off)',
+  modlog: 'log channel, every command and event (#channel / off)',
+  sanctionlog: 'warns, kicks, bans and timeouts (#channel / off = modlog)',
   hof_channel: 'hall of fame channel for `hof` (off = find the channel named hall-of-fame or hof)',
   hos_channel: 'hall of shame channel for `hos` (off = find the channel named hall-of-shame or hos)',
   warn_flag: 'flag members once they reach N warnings',

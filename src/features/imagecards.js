@@ -2,48 +2,65 @@
 // speech-bubble cutout (`frst bubble`). Same fonts and emoji handling as the quote cards.
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { font, fetchImage, prepareEmoji, draw, measure, wrap } from './quotecard.js';
+import { animatedGif, renderGif } from './gif.js';
 
 const MAX_SIDE = 2048; // inputs are scaled down to this, so huge uploads stay cheap
+const MAX_DOWNLOAD = 15 * 1024 * 1024;
 
-/** Loads an image from a URL, scaled so its longest side is at most MAX_SIDE. */
-export async function loadPicture(url) {
-  const img = await fetchImage(url);
+/**
+ * Runs a picture through `layout(w, h)` → { width, height, paint(ctx, picture) }.
+ * Animated gifs stay animated; everything else comes out as a PNG. Returns { data, ext }.
+ */
+async function edit(url, layout) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  if (!res?.ok || Number(res.headers.get('content-length')) > MAX_DOWNLOAD) throw new Error('I couldn\'t load that image (or it\'s over 15 MB).');
+  const buf = Buffer.from(await res.arrayBuffer());
+  const gif = animatedGif(buf);
+  if (gif) return { data: await renderGif(gif, layout), ext: 'gif' };
+  const img = await loadImage(buf).catch(() => null);
   if (!img) throw new Error('I couldn\'t load that image.');
   const k = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
-  return { img, w: Math.max(1, Math.round(img.width * k)), h: Math.max(1, Math.round(img.height * k)) };
+  const { width, height, paint } = layout(Math.max(1, Math.round(img.width * k)), Math.max(1, Math.round(img.height * k)));
+  const c = createCanvas(width, height);
+  paint(c.getContext('2d'), img);
+  return { data: await c.encode('png'), ext: 'png' };
 }
 
 // ---------------------------------------------------------------- caption
 
 /** Classic meme caption: a white bar above the picture with big bold black text. */
 export async function renderCaption(url, text) {
-  const { img, w, h } = await loadPicture(url);
   const { out: [t], em } = await prepareEmoji([text]);
-  const scratch = createCanvas(10, 10).getContext('2d');
-  // Font size: ~1/10 of the width, smaller for long captions, never tiny.
-  let size = Math.max(18, Math.round(w / 10));
-  let lines;
-  for (;;) {
-    scratch.font = font(800, size);
-    lines = wrap(scratch, t, w * 0.9, em);
-    if (lines.length <= 4 || size <= 18) break;
-    size = Math.round(size * 0.88);
-  }
-  const lineH = size * 1.18;
-  const pad = size * 0.55;
-  const barH = Math.round(lines.length * lineH + pad * 2);
-  const c = createCanvas(w, h + barH);
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, w, barH);
-  ctx.drawImage(img, 0, barH, w, h);
-  ctx.fillStyle = '#000';
-  ctx.font = font(800, size);
-  lines.forEach((l, i) => {
-    const lw = measure(ctx, l, em);
-    draw(ctx, l, (w - lw) / 2, pad + size * 0.95 + i * lineH, em);
+  return edit(url, (w, h) => {
+    const scratch = createCanvas(10, 10).getContext('2d');
+    // Font size: ~1/10 of the width, smaller for long captions, never tiny.
+    let size = Math.max(18, Math.round(w / 10));
+    let lines;
+    for (;;) {
+      scratch.font = font(800, size);
+      lines = wrap(scratch, t, w * 0.9, em);
+      if (lines.length <= 4 || size <= 18) break;
+      size = Math.round(size * 0.88);
+    }
+    const lineH = size * 1.18;
+    const pad = size * 0.55;
+    const barH = Math.round(lines.length * lineH + pad * 2);
+    return {
+      width: w,
+      height: h + barH,
+      paint(ctx, img) {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, barH);
+        ctx.drawImage(img, 0, barH, w, h);
+        ctx.fillStyle = '#000';
+        ctx.font = font(800, size);
+        lines.forEach((l, i) => {
+          const lw = measure(ctx, l, em);
+          draw(ctx, l, (w - lw) / 2, pad + size * 0.95 + i * lineH, em);
+        });
+      },
+    };
   });
-  return c.encode('png');
 }
 
 // ---------------------------------------------------------------- speech bubble
@@ -52,32 +69,26 @@ export async function renderCaption(url, text) {
  * The speech-bubble meme: a bubble at the top with its tail pointing down-left. `cut` (default)
  * makes it transparent so Discord's background shows through; otherwise it's white.
  */
-export async function renderBubble(url, { cut = true, flip = false } = {}) {
-  const { img, w, h } = await loadPicture(url);
-  const c = createCanvas(w, h);
-  const ctx = c.getContext('2d');
-  ctx.drawImage(img, 0, 0, w, h);
-  const bh = Math.max(40, h * 0.2); // bubble height
-  const path = () => {
-    ctx.beginPath();
-    ctx.ellipse(w / 2, -bh * 0.35, w * 0.75, bh * 1.2, 0, 0, Math.PI * 2);
-    const tx = flip ? w * 0.68 : w * 0.32; // where the tail leaves the bubble
-    ctx.moveTo(tx - w * 0.07, bh * 0.6);
-    ctx.quadraticCurveTo(tx + (flip ? w * 0.06 : -w * 0.06), bh * 1.25, tx + (flip ? w * 0.12 : -w * 0.12), bh * 1.65);
-    ctx.quadraticCurveTo(tx + (flip ? -w * 0.02 : w * 0.02), bh * 1.2, tx + w * 0.07, bh * 0.6);
-    ctx.closePath();
-  };
-  if (cut) {
-    ctx.globalCompositeOperation = 'destination-out';
-    path();
-    ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
-  } else {
-    ctx.fillStyle = '#fff';
-    path();
-    ctx.fill();
-  }
-  return c.encode('png');
+export function renderBubble(url, { cut = true, flip = false } = {}) {
+  return edit(url, (w, h) => ({
+    width: w,
+    height: h,
+    paint(ctx, img) {
+      ctx.drawImage(img, 0, 0, w, h);
+      const bh = Math.max(40, h * 0.2); // bubble height
+      ctx.beginPath();
+      ctx.ellipse(w / 2, -bh * 0.35, w * 0.75, bh * 1.2, 0, 0, Math.PI * 2);
+      const tx = flip ? w * 0.68 : w * 0.32; // where the tail leaves the bubble
+      ctx.moveTo(tx - w * 0.07, bh * 0.6);
+      ctx.quadraticCurveTo(tx + (flip ? w * 0.06 : -w * 0.06), bh * 1.25, tx + (flip ? w * 0.12 : -w * 0.12), bh * 1.65);
+      ctx.quadraticCurveTo(tx + (flip ? -w * 0.02 : w * 0.02), bh * 1.2, tx + w * 0.07, bh * 0.6);
+      ctx.closePath();
+      ctx.globalCompositeOperation = cut ? 'destination-out' : 'source-over';
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    },
+  }));
 }
 
 // ---------------------------------------------------------------- profile card

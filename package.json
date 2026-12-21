@@ -4,7 +4,7 @@
   "description": "Custom moderation + anti-nuke bot",
   "main": "src/index.js",
   "scripts": {
-    "start": "node --max-old-space-size=150 src/index.js",
+    "start": "MALLOC_ARENA_MAX=2 node --max-old-space-size=150 src/index.js",
     "dev": "node --watch src/index.js",
     "check": "for f in $(find src scripts -name '*.js'); do node --check $f || exit 1; done",
     "migrate": "node scripts/migrate.js",
@@ -19,8 +19,10 @@
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
     "discord.js": "^14.28.1",
+    "gifenc": "^1.0.3",
     "mathjax-full": "^3.2.2",
     "mathjs": "^15.3.0",
+    "omggif": "^1.0.10",
     "postgres": "^4.1.1"
   },
   "private": true,

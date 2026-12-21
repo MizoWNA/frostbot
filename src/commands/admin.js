@@ -10,7 +10,7 @@ import { mirrorStats, mirrorEnabled, syncStructure, syncRoles, syncMirrorAccess,
 import { startHistory, stopHistory, historyStatus, setSkipped, setPacked, refreshHistoryPanel } from '../features/history.js';
 import { refreshBoard } from '../features/warnings.js';
 
-const CHANNEL_KEYS = new Set(['modlog', 'hof_channel', 'hos_channel']);
+const CHANNEL_KEYS = new Set(['modlog', 'sanctionlog', 'hof_channel', 'hos_channel']);
 const ONOFF = new Set(['newacct', 'antinuke', 'mirror', 'rolepersist']);
 const NUMS = { warn_flag: [1, 100], min_age_days: [0, 365], antinuke_window: [3, 600], antinuke_limit: [1, 50], mirror_map_days: [1, 365] };
 

@@ -3,7 +3,8 @@ import { ChannelType } from 'discord.js';
 import { reply, resolveChannel, embed, modlog } from '../util.js';
 import { setSetting } from '../settings.js';
 import { chatChannelId, mcServerState } from '../features/mcchat.js';
-import { isAdmin } from '../perms.js';
+import { isAdmin, isMod } from '../perms.js';
+import grief from './grief.js';
 import { mcStartConfigured, pressStart, waitForOnline } from '../features/mcstart.js';
 import { profileCmd, playrolesCmd } from './frost.js';
 import { commandCard } from './helpui.js';
@@ -27,6 +28,15 @@ async function run(ctx) {
   const [sub = 'status', arg] = ctx.args.map((a, i) => (i === 0 ? a.toLowerCase() : a));
   const admin = isAdmin(ctx.member);
   const needAdmin = () => reply(ctx.msg, 'bad', 'Only admins can do that.');
+
+  // `mc map` / `mc raids` are the world map and raid map; Matchbox's maps are under `mc matchbox map`.
+  // (`matchbox map`, using the alias, still means Matchbox's.)
+  const viaAlias = ctx.msg.content.trim().slice(ctx.prefix.length).trim().toLowerCase().startsWith('matchbox');
+  if (sub === 'matchbox') return run({ ...ctx, args: ctx.args.slice(1), matchbox: true });
+  if (!viaAlias && !ctx.matchbox && (sub === 'map' || sub === 'raids')) {
+    if (!isMod(ctx.member)) return reply(ctx.msg, 'bad', 'Only mods can see that: it shows where people live.');
+    return grief.find((c) => c.name === sub).run({ ...ctx, args: ctx.args.slice(1) });
+  }
 
   if (sub === 'link') {
     if (!arg) return reply(ctx.msg, 'warn', 'Type `/link` in Minecraft first, then use the code it gives you here.');
@@ -91,7 +101,7 @@ async function run(ctx) {
     const [, lobby, map] = ctx.args;
     if (!lobby) return serverReply(ctx, 'matchbox map');
     if (!map || !NAME.test(lobby) || !MAP.test(map)) {
-      return reply(ctx.msg, 'warn', `Usage: \`${ctx.prefix} mc map <lobby> <map>\` (\`${ctx.prefix} mc map\` lists maps).`);
+      return reply(ctx.msg, 'warn', `Usage: \`${ctx.prefix} mc matchbox map <lobby> <map>\` (\`${ctx.prefix} mc matchbox map\` lists maps).`);
     }
     return serverReply(ctx, `matchbox map ${lobby} ${map.toLowerCase()}`);
   }
@@ -223,7 +233,7 @@ export default [
     aliases: ['matchbox'],
     perm: null, // linking is for everyone; admin subcommands check inside
     desc: 'The Minecraft server: linking, profiles, news, console and Matchbox games',
-    usage: 'mc <link|unlink|profile|start|run|news|playroles|status|here|leave|create|start|stop|skip|map|timer|links|unmute> [args]',
+    usage: 'mc <link|unlink|profile|start|run|news|map|raids|matchbox map|playroles|status|here|leave|create|stop|skip|timer|links|unmute> [args]',
     run,
   },
 ];

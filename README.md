@@ -101,8 +101,10 @@ Build with `gradle build` in `minecraft/plugin`, then in `minecraft/frostonia`.
 |---|---|
 | **Moderation** | `kick` `ban` (`ban @u 1d reason` also deletes 1d of msgs) `unban` `timeout`/`mute` `untimeout` `purge` `slowmode` `lock` `unlock` `lockdown on/off` `nick` `role` `whois` |
 | **Warnings** | `warn @u reason` `warns @u` `unwarn <#>` `clearwarns @u` `warnboard #channel` |
+| **Records** | `sanction @u [ban/kick/mute/warn] reason` (write down an action done without the bot, with screenshots) `sanctions [@u]` `partner @u <server>` + screenshot, `partner find` |
+| **Pictures & fun** | `caption`/`bubble` (gifs stay animated) `asialock`/`unasialock` (anyone can undo their own) `is this …` `deadchat` |
 | **Protection** | `backup [txt/json]` `restore` `mirror status/sync` `mirror history [start/stop]` `trust`/`untrust` (owner) `trusted` `allow <id>` `unallow` `status` |
-| **Settings** | `config`, `set <key> <value>`: `modlog`, `warn_flag`, `newacct`, `min_age_days`, `antinuke`, `antinuke_window`, `antinuke_limit`, `antinuke_punish` (strip/kick/ban), `mirror`, `mirror_map_days`, `rolepersist` |
+| **Settings** | `config`, `set <key> <value>`: `modlog` (every command and event), `sanctionlog` (warns, kicks, bans, timeouts), `warn_flag`, `newacct`, `min_age_days`, `antinuke`, `antinuke_window`, `antinuke_limit`, `antinuke_punish` (strip/kick/ban), `mirror`, `mirror_map_days`, `rolepersist` |
 
 ## If the server gets nuked
 1. Anti-nuke should already have punished the account; check the owner DM / mod log. If it couldn't (role too low), remove their perms by hand **first**.
