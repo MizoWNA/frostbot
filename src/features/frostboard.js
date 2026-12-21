@@ -5,6 +5,7 @@ import { ChannelType, PermissionFlagsBits, SnowflakeUtil } from 'discord.js';
 import { sql } from '../db.js';
 import { MAIN_GUILD_ID } from '../config.js';
 import { getSetting, setSetting } from '../settings.js';
+import { markActive } from './activity.js';
 
 // ---------------------------------------------------------------- message counting
 
@@ -20,6 +21,7 @@ function bump(discordId, field) {
 export function countDiscordMessage(msg) {
   if (msg.guild?.id !== MAIN_GUILD_ID || msg.author.bot || msg.webhookId || msg.system) return;
   bump(msg.author.id, 'discord');
+  markActive(msg.author.id, 'msgs');
 }
 
 let linkByUuid = new Map();
@@ -34,7 +36,10 @@ export async function countMcChat(mcUuid) {
     linksAt = Date.now();
   }
   const id = linkByUuid.get(mcUuid.toLowerCase());
-  if (id) bump(id, 'mc');
+  if (id) {
+    bump(id, 'mc');
+    markActive(id, 'msgs');
+  }
 }
 
 async function flushCounts() {

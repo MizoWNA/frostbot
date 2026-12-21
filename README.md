@@ -101,6 +101,7 @@ Build with `gradle build` in `minecraft/plugin`, then in `minecraft/frostonia`.
 |---|---|
 | **Moderation** | `kick` `ban` (`ban @u 1d reason` also deletes 1d of msgs) `unban` `timeout`/`mute` `untimeout` `purge` `slowmode` `lock` `unlock` `lockdown on/off` `nick` `role` `whois` |
 | **Warnings** | `warn @u reason` `warns @u` `unwarn <#>` `clearwarns @u` `warnboard #channel` |
+| **Activity** | `activity [@u]` (days around in the last 30, usual hours, voice, reactions) `activity quiet` (mods) `vanity` (invite link) |
 | **Records** | `sanction @u [ban/kick/mute/warn] reason` (write down an action done without the bot, with screenshots) `sanctions [@u]` `partner @u <server>` + screenshot, `partner find` |
 | **Pictures & fun** | `caption`/`bubble` (gifs stay animated) `asialock`/`unasialock` (anyone can undo their own) `is this …` `deadchat` |
 | **Protection** | `backup [txt/json]` `restore` `mirror status/sync` `mirror history [start/stop]` `trust`/`untrust` (owner) `trusted` `allow <id>` `unallow` `status` |

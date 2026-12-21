@@ -17,6 +17,7 @@ import { onStickyChannelMessage } from './features/sticky.js';
 import { initMatchbox, onVoiceState, unlink } from './features/matchbox.js';
 import { initMcChat, onMcChatMessage } from './features/mcchat.js';
 import { initFrostboard, countDiscordMessage, queueMcBan, queueMcUnban, flushMessageCounts } from './features/frostboard.js';
+import { initActivity, onReaction, flushActivity } from './features/activity.js';
 
 if (!TOKEN) throw new Error('DISCORD_TOKEN is not set (see .env.example)');
 if (!MAIN_GUILD_ID) throw new Error('MAIN_GUILD_ID is not set (see .env.example)');
@@ -26,12 +27,13 @@ const client = new Client({
     I.Guilds,
     I.GuildMembers, // privileged: joins, role tracking
     I.GuildMessages,
+    I.GuildMessageReactions, // activity tracker
     I.MessageContent, // privileged: prefix commands + mirror
     I.GuildModeration, // audit log events for anti-nuke
     I.GuildWebhooks,
     I.GuildVoiceStates, // Matchbox gamemaster: who is in the game voice channel
   ],
-  partials: [Partials.Message, Partials.Channel, Partials.GuildMember],
+  partials: [Partials.Message, Partials.Channel, Partials.GuildMember, Partials.Reaction],
   // Keep memory low (small VM): only a few recent messages per channel, no presences.
   makeCache: Options.cacheWithLimits({
     ...Options.DefaultMakeCacheSettings,
@@ -74,6 +76,7 @@ client.once(Events.ClientReady, async () => {
   await initMatchbox(client).catch((e) => console.error('[matchbox] init failed:', e.message));
   await initMcChat(client).catch((e) => console.error('[mcchat] init failed:', e.message));
   initFrostboard(client);
+  initActivity(client);
 
   // Forget old main↔mirror message links (they only exist so edits/deletes can sync).
   const prune = () =>
@@ -94,6 +97,7 @@ client.on(Events.MessageCreate, (msg) => {
   onMcChatMessage(msg).catch((e) => console.error('[mcchat]', e.message));
   countDiscordMessage(msg);
 });
+client.on(Events.MessageReactionAdd, (r, user) => onReaction(r, user));
 client.on(Events.MessageUpdate, (o, n) => mirror.onEdit(o, n));
 client.on(Events.MessageDelete, (m) => mirror.onDelete(m));
 client.on(Events.MessageBulkDelete, (msgs) => msgs.forEach((m) => mirror.onDelete(m)));
@@ -189,6 +193,7 @@ async function shutdown(sig) {
   console.log(`[exit] ${sig}, shutting down`);
   haltHistoryForShutdown();
   await flushMessageCounts().catch(() => {});
+  await flushActivity().catch(() => {});
   await client.destroy().catch(() => {});
   await releaseLock();
   await sql.end({ timeout: 5 }).catch(() => {});

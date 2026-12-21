@@ -4,6 +4,7 @@
 import { AttachmentBuilder, ChannelType, PermissionsBitField } from 'discord.js';
 import { reply, resolveMember, resolveRole } from '../util.js';
 import { listWarnings } from '../features/warnings.js';
+import { getSetting } from '../settings.js';
 
 const SECTIONS = ['server', 'roles', 'role', 'members', 'member', 'perms', 'channels', 'channelperms'];
 
@@ -237,7 +238,17 @@ function channelPerms(g) {
 
 // ---------- command ----------
 
+/** The custom invite if the server currently has one (needs the boosts), else the one mods set. */
+async function vanity(ctx) {
+  const custom = ctx.guild.features.includes('VANITY_URL') && ctx.guild.vanityURLCode;
+  const code = custom || getSetting(ctx.guild.id, 'invite')?.replace(/^<|>$/g, '').replace(/^(https?:\/\/)?(www\.)?(discord\.gg|discord\.com\/invite)\//i, '');
+  if (!code) return reply(ctx.msg, 'warn', `No invite set yet. An admin can set one with \`${ctx.prefix} set invite <link>\`.`);
+  // Plain text, so Discord shows its own invite card.
+  return ctx.msg.reply({ content: `https://discord.gg/${code}`, allowedMentions: { parse: [], repliedUser: false } });
+}
+
 export default [
+  { name: 'vanity', aliases: ['invite', 'inv'], perm: null, usage: 'vanity', desc: "The server's invite link", run: vanity },
   {
     name: 'info',
     perm: 'mod',

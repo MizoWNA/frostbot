@@ -439,3 +439,15 @@ create table if not exists frostbot.partner_proofs (
   link       text,
   created_at timestamptz not null default now()
 );
+
+-- Activity per member, day and UTC hour (`frst activity`). Counts only, never message content.
+create table if not exists frostbot.activity_hours (
+  discord_id text not null,
+  day        date not null,
+  hour       smallint not null,
+  msgs       integer not null default 0,
+  reacts     integer not null default 0,
+  voice      integer not null default 0,  -- minutes
+  primary key (discord_id, day, hour)
+);
+create index if not exists activity_hours_day_idx on frostbot.activity_hours (day);

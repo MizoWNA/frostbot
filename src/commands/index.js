@@ -19,6 +19,7 @@ import fun from './fun.js';
 import profileCmds from './profile.js';
 import music from './music.js';
 import records from './records.js';
+import activity from './activity.js';
 import { sendPaged, helpPages, commandCard, guidePages } from './helpui.js';
 
 const GROUPS = [
@@ -27,7 +28,7 @@ const GROUPS = [
   ['📝 Records', records],
   ['📄 Info', info],
   ['⛏️ Minecraft', [...matchbox, ...grief]],
-  ['❄️ Frost leaderboard', frost],
+  ['❄️ Frost leaderboard', [...frost, ...activity]],
   ['🏆 Halls', hall],
   ['🧮 Math', mathCmds],
   ['📝 To-do', todo],
