@@ -8,6 +8,8 @@ database login as Matchbox, so no bot token goes on the server.
 - In-game chat goes to #dcmc under the player's name and face. `@name` pings that Discord member.
 - #dcmc messages show in game as `[Discord | Role] Name » message`.
 - Joins, first joins, leaves, deaths and advancements (only the ones vanilla announces) go to #dcmc.
+- A killer with an invisibility effect stays anonymous: scrambled letters instead of their name
+  in chat, on the death screen and in #dcmc. The console logs who it was.
   So do "Server has started" and "Server has stopped", plus "lost contact" if the server crashes.
 - `playerlist` in #dcmc shows who's online. The reply deletes itself after 10 seconds.
 - `/link` gives a code; typing `frst mc link CODE` in Discord links the account. This is the

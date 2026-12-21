@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit;
  * Chat, joins/leaves, deaths and advancements go to Discord; Discord messages show in game;
  * {@code /link} links your account (the same link Matchbox uses), {@code /discord} the invite.
  * Unlinked players are locked until they link (see {@link LinkGate}). {@code /sethome} and
- * {@code /home} with a cooldown live in {@link Homes}, {@code /setspawn} and {@code /spawn} in {@link Spawn}; {@code frst mc news} boss bars in {@link News}.
+ * {@code /home} with a cooldown live in {@link Homes}, invisible killers stay anonymous ({@link InvisKill}), {@code /setspawn} and {@code /spawn} in {@link Spawn}; {@code frst mc news} boss bars in {@link News}.
  * Players in a Matchbox game are left out both ways (no chat leaks from or into a game).
  */
 public final class Frostonia extends JavaPlugin implements Listener {
@@ -71,6 +71,7 @@ public final class Frostonia extends JavaPlugin implements Listener {
         boolean requireLink = bridge != null && !"false".equalsIgnoreCase(bridge.property("require-link", "true").trim());
         gate = new LinkGate(this, requireLink);
         getServer().getPluginManager().registerEvents(gate, this);
+        getServer().getPluginManager().registerEvents(new InvisKill(this), this);
         matchbox = getServer().getPluginManager().isPluginEnabled("Matchbox");
         Homes homes = new Homes(this);
         for (String name : List.of("sethome", "home", "homecooldown")) getCommand(name).setExecutor(homes);
