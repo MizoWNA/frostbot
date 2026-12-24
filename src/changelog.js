@@ -12,4 +12,9 @@ export const CHANGELOG = [
       'Updates to the bot are now posted here.',
     ],
   },
+  {
+    id: '2026-12-24-bots',
+    title: 'Watchlist cleanup',
+    changes: ['The watchlist now skips bots, and drops any already on it.'],
+  },
 ];

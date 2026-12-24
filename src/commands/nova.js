@@ -59,7 +59,12 @@ async function add(ctx, args) {
     if (!res.ok) return reply(ctx.msg, 'bad', "Couldn't read that file.");
     ids.push(...((await res.text()).match(/(?<!\d)\d{17,20}(?!\d)/g) ?? []));
   }
-  const unique = [...new Set(ids)];
+  // Bots (ones we share with that server) are never worth listing.
+  const found = [...new Set(ids)];
+  const unique = found.filter((id) => !ctx.guild.members.cache.get(id)?.user.bot);
+  const bots = found.length - unique.length;
+  const skipped = bots ? ` Skipped ${bots} bot(s).` : '';
+  if (!unique.length && bots) return reply(ctx.msg, 'ok', `Nothing added.${skipped}`);
   if (!unique.length) return reply(ctx.msg, 'bad', `No user ids found. \`${ctx.prefix} help nova\``);
   for (const id of unique) await nova.add(ctx.guild.id, id, note, ctx.member.id);
 
@@ -72,8 +77,8 @@ async function add(ctx, args) {
     here.push(member);
     await nova.alert(member, row, 'was just added and is already in the server');
   }
-  const found = here.length ? `\n⚠️ Already in the server: ${truncate(here.join(' '), 1500)}` : '';
-  return reply(ctx.msg, here.length ? 'warn' : 'ok', `Added **${unique.length}** to the list.${found}`);
+  const inServer = here.length ? `\n⚠️ Already in the server: ${truncate(here.join(' '), 1500)}` : '';
+  return reply(ctx.msg, here.length ? 'warn' : 'ok', `Added **${unique.length}** to the list.${skipped}${inServer}`);
 }
 
 async function run(ctx) {

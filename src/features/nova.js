@@ -57,6 +57,7 @@ export async function onJoin(member) {
 export async function sweep(guild) {
   for (const row of await listed(guild.id)) {
     const member = guild.members.cache.get(row.user_id);
-    if (member && !row.chill && !row.alerted_at) await alert(member, row, 'is in the server');
+    if (member?.user.bot) await remove(guild.id, row.user_id);
+    else if (member && !row.chill && !row.alerted_at) await alert(member, row, 'is in the server');
   }
 }
