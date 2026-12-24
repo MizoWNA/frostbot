@@ -32,6 +32,9 @@ export const DEFAULTS = {
   mc_channel: null,           // Matchbox gamemaster voice channel (set with `frst mc here`)
   hof_channel: null,          // Hall of fame channel (`frst set hof_channel #channel`)
   hos_channel: null,          // Hall of shame channel
+  trap_channel: null,         // posting here (below mod) gets you timed out
+  hackguard: 'on',            // same link/file across several channels at once → timeout
+  changelog_channel: null,    // bot updates (unset = the channel named mod-chat)
   mc_playtime_roles: null,    // "10:roleId,50:roleId": roles for hours played (set with `frst mc playroles`)
 };
 
@@ -41,6 +44,9 @@ export const SETTING_HELP = {
   invite: 'the invite `vanity` posts while the server has no custom link (link or code / off)',
   hof_channel: 'hall of fame channel for `hof` (off = find the channel named hall-of-fame or hof)',
   hos_channel: 'hall of shame channel for `hos` (off = find the channel named hall-of-shame or hos)',
+  trap_channel: 'a channel nobody should post in; posting there is a 24h timeout (#channel / off)',
+  hackguard: 'time out accounts that blast one link or file across channels (on/off)',
+  changelog_channel: 'where bot updates are posted (#channel / off = #mod-chat)',
   warn_flag: 'flag members once they reach N warnings',
   newacct: 'kick new accounts (on/off)',
   min_age_days: 'minimum account age in days',

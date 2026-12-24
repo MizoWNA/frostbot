@@ -18,6 +18,9 @@ import { initMatchbox, onVoiceState, unlink } from './features/matchbox.js';
 import { initMcChat, onMcChatMessage } from './features/mcchat.js';
 import { initFrostboard, countDiscordMessage, queueMcBan, queueMcUnban, flushMessageCounts } from './features/frostboard.js';
 import { initActivity, onReaction, flushActivity } from './features/activity.js';
+import { guardMessage } from './features/guard.js';
+import * as nova from './features/nova.js';
+import { postChangelog } from './features/changelog.js';
 
 if (!TOKEN) throw new Error('DISCORD_TOKEN is not set (see .env.example)');
 if (!MAIN_GUILD_ID) throw new Error('MAIN_GUILD_ID is not set (see .env.example)');
@@ -77,6 +80,8 @@ client.once(Events.ClientReady, async () => {
   await initMcChat(client).catch((e) => console.error('[mcchat] init failed:', e.message));
   initFrostboard(client);
   initActivity(client);
+  await nova.sweep(main).catch((e) => console.error('[nova] sweep:', e.message));
+  await postChangelog(main).catch((e) => console.error('[changelog]', e.message));
 
   // Forget old main↔mirror message links (they only exist so edits/deletes can sync).
   const prune = () =>
@@ -96,6 +101,7 @@ client.on(Events.MessageCreate, (msg) => {
   onStickyChannelMessage(msg);
   onMcChatMessage(msg).catch((e) => console.error('[mcchat]', e.message));
   countDiscordMessage(msg);
+  guardMessage(msg).catch((e) => console.error('[guard]', e.message));
 });
 client.on(Events.MessageReactionAdd, (r, user) => onReaction(r, user));
 client.on(Events.MessageUpdate, (o, n) => mirror.onEdit(o, n));
@@ -164,6 +170,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
     return;
   }
   if (!isMain(member.guild)) return;
+  await nova.onJoin(member).catch((e) => console.error('[nova]', e.message));
   if (await checkNewAccount(member).catch((e) => (console.error('[newacct]', e), false))) return;
   const given = await onRejoin(member);
   if (given) await modlog(member.guild, embed('info', `🔁 ${member} rejoined and got **${given}** saved role(s) back.`));

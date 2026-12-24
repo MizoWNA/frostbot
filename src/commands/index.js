@@ -20,6 +20,7 @@ import profileCmds from './profile.js';
 import music from './music.js';
 import records from './records.js';
 import activity from './activity.js';
+import nova, { SUBCOMMANDS as NOVA_HELP } from './nova.js';
 import { sendPaged, helpPages, commandCard, guidePages } from './helpui.js';
 
 const GROUPS = [
@@ -56,7 +57,9 @@ const help = {
   async run(ctx) {
     const q = ctx.args.join(' ').toLowerCase();
     const c = q && commands.get(q.split(' ')[0]);
-    if (c) return ctx.msg.reply({ embeds: [commandCard(ctx, c, permLabel)], allowedMentions: { repliedUser: false } });
+    // Hidden commands don't exist for people who can't use them.
+    if (c === nova && canUse(ctx, c)) return reply(ctx.msg, 'frost', NOVA_HELP.map(([u, t]) => `\`${ctx.prefix} nova ${u}\` — ${t}`).join('\n'), 'nova');
+    if (c && !c.hidden) return ctx.msg.reply({ embeds: [commandCard(ctx, c, permLabel)], allowedMentions: { repliedUser: false } });
     const { pages, menu } = helpPages(ctx, GROUPS, canUse);
     // `help minecraft`, `help warnings`… opens that page.
     const start = q ? Math.max(0, menu.findIndex((m) => m.label.toLowerCase().includes(q))) : 0;
@@ -78,6 +81,7 @@ const guide = {
 commands.set('guide', guide);
 commands.set('modguide', guide);
 commands.set('help', help);
+commands.set('nova', nova); // not in GROUPS on purpose: it stays out of the help panel
 for (const a of help.aliases) commands.set(a, help);
 
 function canUse(ctx, cmd) {
@@ -121,7 +125,7 @@ export async function handleCommand(msg) {
   if (!member) return reply(msg, 'bad', "You're not in the main server.");
 
   const ctx = { msg, args, guild, member, client: msg.client, prefix: PREFIX, usage: `${PREFIX} ${cmd.usage}` };
-  if (!canUse(ctx, cmd)) return reply(msg, 'bad', `You need ${permLabel(cmd.perm, ctx.guild)} to use \`${name}\`.`);
+  if (!canUse(ctx, cmd)) return cmd.hidden ? undefined : reply(msg, 'bad', `You need ${permLabel(cmd.perm, ctx.guild)} to use \`${name}\`.`);
 
   // Every command leaves a line in the mod log.
   const said = msg.content.replace(/\s+/g, ' ').replace(/`/g, "'");

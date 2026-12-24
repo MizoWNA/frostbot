@@ -451,3 +451,16 @@ create table if not exists frostbot.activity_hours (
   primary key (discord_id, day, hour)
 );
 create index if not exists activity_hours_day_idx on frostbot.activity_hours (day);
+
+-- `frst nova`: the watchlist. `listed` = on the list; `chill` = known to be fine, never alert.
+create table if not exists frostbot.watchlist (
+  guild_id   text not null,
+  user_id    text not null,
+  listed     boolean not null default false,
+  chill      boolean not null default false,
+  note       text,
+  added_by   text not null,
+  added_at   timestamptz not null default now(),
+  alerted_at timestamptz,
+  primary key (guild_id, user_id)
+);
