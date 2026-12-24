@@ -68,6 +68,7 @@ export function whoBadge(perm) {
 export const CATEGORY_INFO = {
   '🔨 Moderation': { emoji: '🔨', color: 0xed4245, blurb: 'Kick, ban, timeouts, cleaning up chat and locking channels.' },
   '⚠️ Warnings': { emoji: '⚠️', color: 0xfee75c, blurb: 'Warnings with proof pictures, and the warning board.' },
+  '📝 Records': { emoji: '📝', color: 0xfee75c, blurb: 'Sanctions done outside the bot, and partner proof.' },
   '📄 Info': { emoji: '📄', color: 0x5865f2, blurb: 'Readable .txt reports about the server, roles, members and permissions.' },
   '⛏️ Minecraft': { emoji: '⛏️', color: 0x57f287, blurb: 'The Minecraft server: linking, profiles, news, console and Matchbox games.' },
   '❄️ Frost leaderboard': { emoji: '❄️', color: 0x7dd3fc, blurb: 'Messages (Discord + Minecraft chat) and playtime rankings.' },
