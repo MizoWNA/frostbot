@@ -784,11 +784,17 @@ export async function syncMirrorMember(mainGuild, userId) {
   return 'changed';
 }
 
+// Discord allows the full member list about once per 30s. The cache stays current through the
+// members intent, so only ask when it is incomplete.
+const allMembers = async (guild) => {
+  if (guild.members.cache.size < guild.memberCount) await guild.members.fetch();
+};
+
 /** Re-checks every mirror member's roles. */
 export async function syncMirrorMembers(mainGuild) {
   const mg = mirrorGuild();
   if (!mg) return { changed: 0 };
-  await mg.members.fetch();
+  await allMembers(mg);
   let changed = 0;
   for (const id of mg.members.cache.keys()) {
     if ((await syncMirrorMember(mainGuild, id).catch((e) => (console.error('[mirror] member', id, e.message), 'none'))) === 'changed') changed++;
@@ -804,7 +810,7 @@ export async function syncMirrorAccess(mainGuild) {
   const mg = assertMirror(mirrorGuild());
   await mg.roles.fetch();
   await mg.channels.fetch();
-  await mg.members.fetch();
+  await allMembers(mg);
   const master = await ensureSpecialRole(mg, 'mirror_master_role', 'Mirror Master', 0x7dd3fc);
   const mod = await ensureSpecialRole(mg, 'mirror_staff_role', 'Mirror Mod', 0x5865f2);
 

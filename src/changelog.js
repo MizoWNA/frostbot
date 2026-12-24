@@ -8,6 +8,7 @@ export const CHANGELOG = [
       'Trap channel: anyone below mod who posts in it is timed out (`set trap_channel #channel`).',
       'Hacked-account detector: the same link or file sent to 3 channels in 30s means a timeout and cleanup (`set hackguard on/off`).',
       'Fixed `help` not opening for mods.',
+      'Fixed `mirror sync` failing with a rate limit error.',
       'Updates to the bot are now posted here.',
     ],
   },
